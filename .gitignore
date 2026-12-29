@@ -1,0 +1,13 @@
+# Build artifacts
+bin/
+obj/
+publish/
+*.user
+*.suo
+*.pdb
+*.tmp
+.vs/
+
+# Large binaries (distributed via GitHub Releases)
+Oexplorer.exe
+OexplorerSetup.exe
