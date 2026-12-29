@@ -14,20 +14,70 @@ public static class ShellNative
     [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
     public static extern int StrCmpLogicalW(string psz1, string psz2);
 
-    // === DWM Windows 11 다크 타이틀바 ===
+    // === DWM Windows 10/11 다크 타이틀바 + Win32 네이티브 다크 컨텍스트 메뉴(uxtheme) ===
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
+    private const int DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 = 19;
+
+    private enum PreferredAppMode
+    {
+        Default = 0,
+        AllowDark = 1,
+        ForceDark = 2,
+        ForceLight = 3,
+        Max = 4
+    }
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    [DllImport("uxtheme.dll", EntryPoint = "#135", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern int SetPreferredAppMode(PreferredAppMode preferredAppMode);
+
+    [DllImport("uxtheme.dll", EntryPoint = "#136", SetLastError = true, CharSet = CharSet.Unicode)]
+    private static extern void FlushMenuThemes();
+
+    [DllImport("uxtheme.dll", EntryPoint = "#133", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool AllowDarkModeForWindow(IntPtr hWnd, [MarshalAs(UnmanagedType.Bool)] bool allow);
+
+    [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+    private static extern int SetWindowTheme(IntPtr hWnd, string? pszSubAppName, string? pszSubIdList);
+
+    /// <summary>
+    /// 프로세스 전역 Win32 네이티브 팝업/셸 컨텍스트 메뉴(TrackPopupMenuEx)의 다크/라이트 모드를 강제 동기화합니다.
+    /// </summary>
+    public static void ApplyAppDarkMode(bool dark)
+    {
+        try
+        {
+            SetPreferredAppMode(dark ? PreferredAppMode.ForceDark : PreferredAppMode.ForceLight);
+            FlushMenuThemes();
+        }
+        catch { }
+    }
+
+    public static void ApplyDarkModeToHwnd(IntPtr hwnd, bool dark)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        try
+        {
+            AllowDarkModeForWindow(hwnd, dark);
+            int val = dark ? 1 : 0;
+            if (DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref val, sizeof(int)) != 0)
+                DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1, ref val, sizeof(int));
+            SetWindowTheme(hwnd, dark ? "DarkMode_Explorer" : "Explorer", null);
+        }
+        catch { }
+    }
 
     public static void ApplyDarkTitleBar(Window window, bool dark)
     {
         try
         {
+            ApplyAppDarkMode(dark);
             var hwnd = new WindowInteropHelper(window).Handle;
             if (hwnd == IntPtr.Zero) return;
-            int val = dark ? 1 : 0;
-            DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref val, sizeof(int));
+            ApplyDarkModeToHwnd(hwnd, dark);
         }
         catch { }
     }

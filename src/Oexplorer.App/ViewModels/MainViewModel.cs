@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
+using System.Runtime;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using Oexplorer.App.Interop;
@@ -20,6 +21,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private readonly IndexWatcher _watcher;
     private readonly ContentIndex _contentIndex;
     private readonly IconAndThumbCache _iconCache;
+    private readonly System.Threading.Timer _idleMemTimer;
     private CancellationTokenSource? _scanCts;
     private CancellationTokenSource? _previewCts;
 
@@ -51,6 +53,15 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _watcher = new IndexWatcher(_fileIndex, _settings);
         _contentIndex = new ContentIndex(AppPaths.ContentDb);
         _iconCache = new IconAndThumbCache();
+        // 30초마다 체크하여 검색 종료 후 60초 유휴 시 _lowerUtf8 임시 검색 버퍼 자동 환원
+        _idleMemTimer = new System.Threading.Timer(_ =>
+        {
+            if (_fileIndex.ReleaseSearchBuffersIfIdle(TimeSpan.FromSeconds(60)))
+            {
+                CompactLohQuietly();
+                UpdateIndexStatus("⚡ 실시간 감시 중");
+            }
+        }, null, TimeSpan.FromSeconds(45), TimeSpan.FromSeconds(30));
 
         _isPreviewVisible = _settings.ShowPreviewPane;
         _isDualPane = _settings.DualPaneEnabled;
@@ -216,6 +227,11 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             if (_isPreviewVisible != value)
             {
                 _isPreviewVisible = value;
+                if (!value)
+                {
+                    _previewCts?.Cancel();
+                    CurrentPreview = null;
+                }
                 _settings.ShowPreviewPane = value;
                 _settings.Save();
                 OnPropertyChanged();
@@ -457,10 +473,21 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         bool loaded = await Task.Run(() => _fileIndex.Load(AppPaths.IndexFile));
         if (loaded && _fileIndex.TotalLiveCount > 0)
         {
-            UpdateIndexStatus("⚡ 캐시 복원 완료");
             _watcher.Start(_settings.IndexedRoots);
-            // 백그라운드에서 최신화 스캔 수행
-            _ = Task.Delay(2500).ContinueWith(_ => _ = RescanIndexAsync(silentRebuild: true));
+            CompactLohQuietly();
+            UpdateIndexStatus("⚡ 실시간 감시 중");
+
+            // 레거시 v1 스냅샷에서 변환 로드된 경우 재스캔 없이 v2 초고밀도 포맷으로 1회 저장
+            if (_fileIndex.LoadedFromLegacyV1)
+            {
+                _ = Task.Run(() => _fileIndex.Save(AppPaths.IndexFile));
+            }
+
+            // 스냅샷이 24시간 이상 오래되었거나 색인 대상 드라이브가 변경된 경우에만 백그라운드 재스캔
+            if (ShouldBackgroundRescan())
+            {
+                _ = Task.Delay(5000).ContinueWith(_ => _ = RescanIndexAsync(silentRebuild: true));
+            }
         }
         else
         {
@@ -471,6 +498,45 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         {
             _contentIndex.EnqueueRoots(_settings.ContentIndexRoots);
         }
+    }
+
+    private bool ShouldBackgroundRescan()
+    {
+        try
+        {
+            var fi = new FileInfo(AppPaths.IndexFile);
+            if (!fi.Exists) return true;
+            if ((DateTime.UtcNow - fi.LastWriteTimeUtc) > TimeSpan.FromHours(24))
+                return true;
+
+            var indexedRoots = new HashSet<string>(_fileIndex.GetRootPaths().Select(FileIndex.NormalizeDir), StringComparer.OrdinalIgnoreCase);
+            var configuredRoots = _settings.IndexedRoots
+                .Where(r => !string.IsNullOrWhiteSpace(r) && Directory.Exists(r))
+                .Select(FileIndex.NormalizeDir)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (indexedRoots.Count != configuredRoots.Count) return true;
+            foreach (var r in configuredRoots)
+            {
+                if (!indexedRoots.Contains(r)) return true;
+            }
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void CompactLohQuietly()
+    {
+        try
+        {
+            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+        }
+        catch { }
     }
 
     public async Task RescanIndexAsync(bool silentRebuild = false)
@@ -487,7 +553,11 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         try
         {
             bool directLive = _fileIndex.TotalLiveCount == 0;
-            var target = directLive ? _fileIndex : new FileIndex();
+            // 기존 노드/풀 크기를 초기 힌트로 전달해 Array.Resize LOH 단편화를 원천 차단
+            int hintCap = directLive ? 65536 : Math.Max(16384, _fileIndex.NodeCount + (_fileIndex.NodeCount >> 4));
+            int hintPool = directLive ? 2 * 1024 * 1024 : Math.Max(512 * 1024, _fileIndex.PoolByteLength + (_fileIndex.PoolByteLength >> 4));
+            var target = directLive ? _fileIndex : new FileIndex(hintCap, hintPool);
+
             _watcher.Start(_settings.IndexedRoots);
             _watcher.BeginJournal();
 
@@ -511,17 +581,24 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 return;
             }
 
-            // 스캔 완료 후 압축 스냅샷 저장 및 라이브 반영
+            // 여분 슬롯 정리 -> O(1) 참조 스왑(3중 복사 제거!) -> 구 배열 즉시 LOH 회수 -> 디스크 스냅샷 저장
             await Task.Run(() =>
             {
-                if (target.TotalLiveCount > 0)
-                    target.Save(AppPaths.IndexFile);
+                target.TrimExcess();
                 if (!directLive)
                 {
                     if (target.TotalLiveCount > 0)
-                        _fileIndex.Load(AppPaths.IndexFile);
+                        _fileIndex.AdoptFrom(target);
                     target.Dispose();
+                    CompactLohQuietly();
                 }
+                else
+                {
+                    CompactLohQuietly();
+                }
+
+                if (_fileIndex.TotalLiveCount > 0)
+                    _fileIndex.Save(AppPaths.IndexFile);
             }, ct);
 
             _watcher.EndJournalAndReplay();
@@ -578,6 +655,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public void Dispose()
     {
         SaveSession();
+        _idleMemTimer.Dispose();
         _scanCts?.Cancel();
         _previewCts?.Cancel();
         foreach (var t in Tabs) t.Dispose();

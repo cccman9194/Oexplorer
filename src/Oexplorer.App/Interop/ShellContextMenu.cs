@@ -165,6 +165,10 @@ public static class ShellContextMenu
             var hwnd = new WindowInteropHelper(owner).Handle;
             if (hwnd == IntPtr.Zero) return false;
 
+            // Win32 네이티브 셸 컨텍스트 메뉴가 현재 앱 테마(다크/라이트)로 정확히 렌더링되도록 보장
+            ShellNative.ApplyAppDarkMode(App.IsDarkTheme);
+            ShellNative.ApplyDarkModeToHwnd(hwnd, App.IsDarkTheme);
+
             Guid sfGuid = IID_IShellFolder;
             foreach (var p in sameParent)
             {

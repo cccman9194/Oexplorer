@@ -19,7 +19,7 @@ public sealed class ContentIndex : IDisposable
     private const int THREAD_MODE_BACKGROUND_BEGIN = 0x00010000;
     private const int THREAD_MODE_BACKGROUND_END = 0x00020000;
     private const long MaxFileBytes = 8 * 1024 * 1024; // 8MB 제한
-    private const int MaxCharsPerFile = 200_000;
+    private const int MaxCharsPerFile = 40_000; // 80KB 미만으로 LOH(>85KB) 할당 회피
 
     [DllImport("kernel32.dll")]
     private static extern IntPtr GetCurrentThread();
@@ -73,7 +73,7 @@ public sealed class ContentIndex : IDisposable
         var conn = new SqliteConnection(csb.ToString());
         conn.Open();
         using var pragma = conn.CreateCommand();
-        pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA cache_size=-16384;";
+        pragma.CommandText = "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA cache_size=-4096; PRAGMA mmap_size=0; PRAGMA temp_store=MEMORY;";
         pragma.ExecuteNonQuery();
         return conn;
     }
@@ -124,8 +124,31 @@ public sealed class ContentIndex : IDisposable
 
     public void EnqueueRoots(IEnumerable<string> roots)
     {
-        Task.Run(() =>
+        var rootList = roots.ToList();
+        Task.Run(async () =>
         {
+            // 초기 UI/탐색기 응답성을 최우선으로 보장하기 위해 8초 지연 후 증분 비교
+            try { await Task.Delay(8000, _cts.Token); }
+            catch (OperationCanceledException) { return; }
+
+            // 기존 DB에 저장된 (path -> (mtime, size)) 스냅샷을 1회만 조회하여 변경 없는 파일은 큐잉 자체를 건너뜀
+            var existing = new Dictionary<string, (long MTime, long Size)>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                lock (_writeLock)
+                {
+                    using var conn = OpenConnection();
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = "SELECT path, mtime, size FROM files;";
+                    using var reader = cmd.ExecuteReader();
+                    while (reader.Read())
+                    {
+                        existing[reader.GetString(0)] = (reader.GetInt64(1), reader.GetInt64(2));
+                    }
+                }
+            }
+            catch { }
+
             var opts = new EnumerationOptions
             {
                 IgnoreInaccessible = true,
@@ -133,20 +156,38 @@ public sealed class ContentIndex : IDisposable
                 AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.System | FileAttributes.Offline
             };
 
-            foreach (var root in roots)
+            foreach (var root in rootList)
             {
                 if (_cts.IsCancellationRequested) break;
                 if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) continue;
                 try
                 {
-                    foreach (var file in Directory.EnumerateFiles(root, "*", opts))
+                    var enumerable = new System.IO.Enumeration.FileSystemEnumerable<(string Path, long Size, long MTime)?>(
+                        root,
+                        (ref System.IO.Enumeration.FileSystemEntry entry) =>
+                        {
+                            if (entry.IsDirectory) return null;
+                            var ext = Path.GetExtension(entry.FileName).ToString();
+                            if (!IsSupportedExtension(ext)) return null;
+                            long len = entry.Length;
+                            if (len <= 0 || len > MaxFileBytes) return null;
+                            return (entry.ToFullPath(), len, entry.LastWriteTimeUtc.Ticks);
+                        },
+                        opts);
+
+                    foreach (var item in enumerable)
                     {
                         if (_cts.IsCancellationRequested) break;
+                        if (item is null) continue;
+                        var (file, len, mtime) = item.Value;
+                        if (existing.TryGetValue(file, out var prev) && prev.MTime == mtime && prev.Size == len)
+                            continue; // 변경 없음 -> 큐잉 생략
                         EnqueueFile(file);
                     }
                 }
                 catch { }
             }
+            existing.Clear();
         });
     }
 
@@ -201,7 +242,15 @@ public sealed class ContentIndex : IDisposable
         {
             while (!_cts.IsCancellationRequested)
             {
-                try { _signal.Wait(_cts.Token); }
+                try
+                {
+                    if (!_signal.Wait(15_000, _cts.Token))
+                    {
+                        // 15초 유휴 시 SQLite 커넥션 풀 캐시 메모리 환원
+                        try { SqliteConnection.ClearAllPools(); } catch { }
+                        continue;
+                    }
+                }
                 catch (OperationCanceledException) { break; }
 
                 if (!_queue.TryDequeue(out var path))

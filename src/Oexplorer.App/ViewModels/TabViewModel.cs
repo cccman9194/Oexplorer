@@ -31,6 +31,7 @@ public sealed class TabViewModel : INotifyPropertyChanged, IDisposable
     private FileSystemWatcher? _dirWatcher;
     private CancellationTokenSource? _loadCts;
     private CancellationTokenSource? _searchCts;
+    private CancellationTokenSource? _viewThumbCts;
 
     private string _currentPath = ThisPcPath;
     private string _title = "내 PC";
@@ -427,6 +428,15 @@ public sealed class TabViewModel : INotifyPropertyChanged, IDisposable
         catch { }
     }
 
+    private CancellationToken ResetViewThumbToken()
+    {
+        var old = _viewThumbCts;
+        var next = new CancellationTokenSource();
+        _viewThumbCts = next;
+        try { old?.Cancel(); old?.Dispose(); } catch { }
+        return next.Token;
+    }
+
     public async Task LoadDirectoryAsync()
     {
         _loadCts?.Cancel();
@@ -441,6 +451,7 @@ public sealed class TabViewModel : INotifyPropertyChanged, IDisposable
             {
                 var drives = await Task.Run(CollectDrives, ct);
                 if (ct.IsCancellationRequested) return;
+                ResetViewThumbToken();
                 ThisPcDrives.Clear();
                 foreach (var d in drives) ThisPcDrives.Add(d);
                 Items.Clear();
@@ -451,7 +462,8 @@ public sealed class TabViewModel : INotifyPropertyChanged, IDisposable
 
             if (CurrentPath == RecycleBinPath)
             {
-                var items = await Task.Run(() => EnumerateRecycleBinItems(ct), ct);
+                var viewCt = ResetViewThumbToken();
+                var items = await Task.Run(() => EnumerateRecycleBinItems(ct, viewCt), ct);
                 if (ct.IsCancellationRequested) return;
                 PopulateItems(items);
                 return;
@@ -498,7 +510,8 @@ public sealed class TabViewModel : INotifyPropertyChanged, IDisposable
             }, ct);
 
             if (ct.IsCancellationRequested) return;
-            var vms = records.Select(r => new FileItemViewModel(r, _iconCache, showExts)).ToList();
+            var dirThumbCt = ResetViewThumbToken();
+            var vms = records.Select(r => new FileItemViewModel(r, _iconCache, showExts, dirThumbCt)).ToList();
             PopulateItems(vms);
         }
         catch (OperationCanceledException) { }
@@ -508,7 +521,7 @@ public sealed class TabViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    private List<FileItemViewModel> EnumerateRecycleBinItems(CancellationToken ct)
+    private List<FileItemViewModel> EnumerateRecycleBinItems(CancellationToken ct, CancellationToken viewCt)
     {
         var result = new List<FileItemViewModel>();
         try
@@ -535,7 +548,7 @@ public sealed class TabViewModel : INotifyPropertyChanged, IDisposable
                             long mt = 0;
                             try { mt = ((DateTime)item.ModifyDate).ToUniversalTime().Ticks; } catch { }
                             var rec = new FileEntryRecord(-1, name, path, "휴지통", isDir ? "" : Path.GetExtension(name), isDir, sz, mt, false);
-                            result.Add(new FileItemViewModel(rec, _iconCache, true));
+                            result.Add(new FileItemViewModel(rec, _iconCache, true, viewCt));
                         }
                     }
                 }
@@ -600,11 +613,12 @@ public sealed class TabViewModel : INotifyPropertyChanged, IDisposable
                 if (ct.IsCancellationRequested) return;
 
                 bool showExts = _settings.ShowFileExtensions;
-                var vms = batch.Items.Select(r => new FileItemViewModel(r, _iconCache, showExts)).ToList();
 
                 await Application.Current.Dispatcher.InvokeAsync(() =>
                 {
                     if (ct.IsCancellationRequested) return;
+                    var searchThumbCt = ResetViewThumbToken();
+                    var vms = batch.Items.Select(r => new FileItemViewModel(r, _iconCache, showExts, searchThumbCt)).ToList();
                     IsSearchMode = true;
                     LastSearchMs = batch.ElapsedMs;
                     TotalMatches = batch.TotalMatches;
@@ -686,7 +700,11 @@ public sealed class TabViewModel : INotifyPropertyChanged, IDisposable
     public void Dispose()
     {
         _loadCts?.Cancel();
+        _loadCts?.Dispose();
         _searchCts?.Cancel();
+        _searchCts?.Dispose();
+        _viewThumbCts?.Cancel();
+        _viewThumbCts?.Dispose();
         _dirWatcher?.Dispose();
     }
 

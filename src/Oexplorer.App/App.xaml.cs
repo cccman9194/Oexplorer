@@ -37,6 +37,7 @@ public partial class App : Application
     public static void ApplyTheme(bool dark)
     {
         IsDarkTheme = dark;
+        ShellNative.ApplyAppDarkMode(dark);
         var dicts = Current.Resources.MergedDictionaries;
         if (dicts.Count > 0)
         {

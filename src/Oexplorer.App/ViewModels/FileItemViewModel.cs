@@ -14,10 +14,12 @@ public sealed class FileItemViewModel : INotifyPropertyChanged
     private bool _isCut;
     private bool _thumbRequested;
     private readonly IconAndThumbCache _iconCache;
+    private readonly CancellationToken _viewCt;
 
-    public FileItemViewModel(FileEntryRecord rec, IconAndThumbCache iconCache, bool showExtensions)
+    public FileItemViewModel(FileEntryRecord rec, IconAndThumbCache iconCache, bool showExtensions, CancellationToken viewCt = default)
     {
         _iconCache = iconCache;
+        _viewCt = viewCt;
         Name = rec.Name;
         DisplayName = (!rec.IsDirectory && !showExtensions)
             ? Path.GetFileNameWithoutExtension(rec.Name)
@@ -103,13 +105,18 @@ public sealed class FileItemViewModel : INotifyPropertyChanged
 
     private async Task LoadThumbnailAsync()
     {
-        var bmp = await _iconCache.GetThumbnailAsync(FullPath, 160);
-        if (bmp is not null)
+        if (_viewCt.IsCancellationRequested) return;
+        var bmp = await _iconCache.GetThumbnailAsync(FullPath, 160, _viewCt);
+        if (bmp is not null && !_viewCt.IsCancellationRequested)
         {
             var app = System.Windows.Application.Current;
             if (app is not null)
             {
-                _ = app.Dispatcher.BeginInvoke(() => Thumbnail = bmp);
+                _ = app.Dispatcher.BeginInvoke(() =>
+                {
+                    if (!_viewCt.IsCancellationRequested)
+                        Thumbnail = bmp;
+                });
             }
         }
     }

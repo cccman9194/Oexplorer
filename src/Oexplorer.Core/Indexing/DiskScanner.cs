@@ -5,8 +5,9 @@ using Oexplorer.Core.Settings;
 namespace Oexplorer.Core.Indexing;
 
 /// <summary>
-/// .NET 저수준 FileSystemEnumerable 기반 고속 디스크 스캐너.
-/// FindFirstFileExW 직접 매핑을 활용해 FileInfo 객체 할당 없이 빠르게 파일 트리를 수집합니다.
+/// .NET 저수준 FileSystemEnumerable + 저메모리 DFS 기반 고속 디스크 스캐너.
+/// BFS 큐에 수십만 개 전체 경로 문자열이 동시 누적되는 현상을 제거하고,
+/// DFS 스택(깊이 ~30)과 버퍼 재사용으로 메모리 피크를 극소화하면서 스캔 속도를 유지/향상합니다.
 /// </summary>
 public static class DiskScanner
 {
@@ -89,11 +90,11 @@ public static class DiskScanner
             root =>
             {
                 int rootId = targetIndex.AddRoot(root);
-                ScanDirectoryBfs(targetIndex, rootId, root, settings, ref scannedTotal, onProgress, ct);
+                ScanDirectoryDfs(targetIndex, rootId, root, settings, ref scannedTotal, onProgress, ct);
             });
     }
 
-    private static void ScanDirectoryBfs(
+    private static void ScanDirectoryDfs(
         FileIndex index,
         int rootId,
         string rootPath,
@@ -102,8 +103,9 @@ public static class DiskScanner
         Action<int, string>? onProgress,
         CancellationToken ct)
     {
-        var queue = new Queue<(int DirId, string FullPath)>(4096);
-        queue.Enqueue((rootId, rootPath));
+        // DFS 스택은 트리 깊이(보통 10~30) 수준의 항목만 보관하므로 경로 문자열 힙 점유가 거의 0
+        var stack = new Stack<(int DirId, string FullPath)>(256);
+        stack.Push((rootId, rootPath));
 
         var enumOpts = new EnumerationOptions
         {
@@ -115,12 +117,13 @@ public static class DiskScanner
 
         var batch = new List<FileIndex.BatchItem>(256);
         var childDirPaths = new List<(int BatchIdx, string Path)>(64);
+        var idBuffer = new List<int>(256);
 
-        while (queue.Count > 0)
+        while (stack.Count > 0)
         {
             if (ct.IsCancellationRequested) break;
 
-            var (dirId, dirPath) = queue.Dequeue();
+            var (dirId, dirPath) = stack.Pop();
             batch.Clear();
             childDirPaths.Clear();
 
@@ -144,7 +147,6 @@ public static class DiskScanner
                 {
                     ShouldIncludePredicate = static (ref FileSystemEntry entry) =>
                     {
-                        // 리파스 포인트(심볼릭 링크/정션) 무한 루프 차단
                         return (entry.Attributes & FileAttributes.ReparsePoint) == 0;
                     }
                 };
@@ -170,11 +172,11 @@ public static class DiskScanner
 
             if (batch.Count == 0) continue;
 
-            var ids = index.AddBatch(dirId, batch);
-            for (int i = 0; i < childDirPaths.Count; i++)
+            index.AddBatchInto(dirId, batch, idBuffer);
+            for (int i = childDirPaths.Count - 1; i >= 0; i--)
             {
                 var (bIdx, subPath) = childDirPaths[i];
-                queue.Enqueue((ids[bIdx], subPath));
+                stack.Push((idBuffer[bIdx], subPath));
             }
 
             int total = Interlocked.Add(ref scannedTotal, batch.Count);

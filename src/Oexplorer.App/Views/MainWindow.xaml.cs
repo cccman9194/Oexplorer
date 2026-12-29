@@ -34,6 +34,11 @@ public partial class MainWindow : Window
 
         HiddenMenuItem.IsChecked = _vm.Settings.ShowHiddenFiles;
 
+        SourceInitialized += (_, _) =>
+        {
+            ShellNative.ApplyDarkTitleBar(this, App.IsDarkTheme);
+        };
+
         Loaded += (_, _) =>
         {
             ShellNative.ApplyDarkTitleBar(this, App.IsDarkTheme);
@@ -705,7 +710,10 @@ public partial class MainWindow : Window
     private void ShowBackgroundContextMenuFor(TabViewModel? tab)
     {
         if (tab is null) return;
-        var cm = new ContextMenu();
+        var cm = new ContextMenu
+        {
+            PlacementTarget = GetFocusedListView()
+        };
 
         if (tab.IsNormalDirectory)
         {
