@@ -109,25 +109,25 @@
                     <ColumnDefinition Width="430"/>
                 </Grid.ColumnDefinitions>
 
-                <!-- 뒤로 / 앞으로 / 위로 / 새로고침 -->
+                <!-- 뒤로 / 앞으로 / 위로 / 새로고침 (현재 포커스된 패널 기준) -->
                 <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
                     <Button Content="←" Width="32" Height="32" Style="{StaticResource ToolbarIconButton}"
-                            IsEnabled="{Binding ActiveTab.CanGoBack}" ToolTip="뒤로 (Alt+Left)" Click="Back_Click"/>
+                            IsEnabled="{Binding FocusedTab.CanGoBack}" ToolTip="뒤로 (Alt+Left)" Click="Back_Click"/>
                     <Button Content="→" Width="32" Height="32" Style="{StaticResource ToolbarIconButton}"
-                            IsEnabled="{Binding ActiveTab.CanGoForward}" ToolTip="앞으로 (Alt+Right)" Click="Forward_Click"/>
+                            IsEnabled="{Binding FocusedTab.CanGoForward}" ToolTip="앞으로 (Alt+Right)" Click="Forward_Click"/>
                     <Button Content="↑" Width="32" Height="32" Style="{StaticResource ToolbarIconButton}"
-                            IsEnabled="{Binding ActiveTab.CanGoUp}" ToolTip="상위 폴더 (Alt+Up)" Click="Up_Click"/>
+                            IsEnabled="{Binding FocusedTab.CanGoUp}" ToolTip="상위 폴더 (Alt+Up)" Click="Up_Click"/>
                     <Button Content="↻" Width="32" Height="32" Style="{StaticResource ToolbarIconButton}"
                             ToolTip="새로고침 (F5)" Click="Refresh_Click"/>
                 </StackPanel>
 
-                <!-- 브레드크럼 & 직접 입력 주소창 -->
+                <!-- 브레드크럼 & 직접 입력 주소창 (현재 포커스된 패널 기준) -->
                 <Grid Grid.Column="1">
                     <Border x:Name="BreadcrumbBar" Background="{DynamicResource SurfaceBrush}"
                             BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="1" CornerRadius="7"
                             Height="34" Padding="6,0" Cursor="IBeam" MouseLeftButtonDown="BreadcrumbBar_MouseDown">
                         <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
-                            <ItemsControl ItemsSource="{Binding ActiveTab.Breadcrumbs}" VerticalAlignment="Center">
+                            <ItemsControl ItemsSource="{Binding FocusedTab.Breadcrumbs}" VerticalAlignment="Center">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
                                         <StackPanel Orientation="Horizontal"/>
@@ -150,7 +150,7 @@
                              Visibility="Collapsed" KeyDown="AddressTextBox_KeyDown" LostFocus="AddressTextBox_LostFocus"/>
                 </Grid>
 
-                <!-- TechnoteFastSearch 초고속 검색바 -->
+                <!-- TechnoteFastSearch 초고속 검색바 (좌/우 포커스 패널 자동 연동) -->
                 <Grid Grid.Column="3">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
@@ -161,12 +161,12 @@
                     <Grid Grid.Column="0">
                         <TextBox x:Name="SearchTextBox" Style="{StaticResource ModernTextBox}" Height="34" FontSize="13"
                                  Padding="28,5,26,5"
-                                 Text="{Binding ActiveTab.SearchText, UpdateSourceTrigger=PropertyChanged}"
-                                 ToolTip="⚡ 초고속 검색 (Ctrl+F)&#x0a;• 한글 초성: ㅂㄱㅅ → 보고서&#x0a;• 확장자: ext:pdf;docx&#x0a;• 크기: size:&gt;10mb / size:&lt;500kb&#x0a;• 수정일: dm:today / dm:7d / dm:2026&#x0a;• 제외: -임시 | file: / dir: | path:폴더명"
+                                 Text="{Binding FocusedTab.SearchText, UpdateSourceTrigger=PropertyChanged}"
+                                 ToolTip="⚡ 초고속 검색 (Ctrl+F) — 현재 선택한 좌/우 패널에 자동 적용&#x0a;• 한글 초성: ㅂㄱㅅ → 보고서&#x0a;• 확장자: ext:pdf;docx&#x0a;• 크기: size:&gt;10mb / size:&lt;500kb&#x0a;• 수정일: dm:today / dm:7d / dm:2026&#x0a;• 제외: -임시 | file: / dir: | path:폴더명"
                                  KeyDown="SearchTextBox_KeyDown"/>
                         <TextBlock Text="🔍" FontSize="13" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="9,0,0,0"
                                    IsHitTestVisible="False" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                        <TextBlock Text="초고속 검색 (초성·ext:·size:·dm:)" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="30,0,0,0"
+                        <TextBlock Text="{Binding SearchPlaceholder}" FontSize="12" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="30,0,0,0"
                                    IsHitTestVisible="False" Foreground="{DynamicResource TextSecondaryBrush}">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock">
@@ -181,13 +181,13 @@
                         </TextBlock>
                         <Button Content="✕" Width="22" Height="22" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,5,0"
                                 Style="{StaticResource ToolbarIconButton}" Padding="0" Click="ClearSearch_Click"
-                                Visibility="{Binding ActiveTab.IsSearchMode, Converter={StaticResource BoolToVis}}"/>
+                                Visibility="{Binding FocusedTab.IsSearchMode, Converter={StaticResource BoolToVis}}"/>
                     </Grid>
 
                     <ToggleButton Grid.Column="1" Content="전체PC" Style="{StaticResource ToolbarToggle}" Height="34" Margin="5,0,0,0"
-                                  IsChecked="{Binding ActiveTab.SearchGlobal}" ToolTip="체크 시 모든 색인 드라이브에서 초고속 검색 (해제 시 현재 폴더 하위 검색)"/>
+                                  IsChecked="{Binding FocusedTab.SearchGlobal}" ToolTip="체크 시 모든 색인 드라이브에서 초고속 검색 (해제 시 현재 폴더 하위 검색)"/>
                     <ToggleButton Grid.Column="2" Content="본문" Style="{StaticResource ToolbarToggle}" Height="34" Margin="4,0,0,0"
-                                  IsChecked="{Binding ActiveTab.SearchContent}" ToolTip="SQLite FTS5 문서 본문 역색인 검색"/>
+                                  IsChecked="{Binding FocusedTab.SearchContent}" ToolTip="SQLite FTS5 문서 본문 역색인 검색"/>
                 </Grid>
             </Grid>
         </Border>
@@ -382,6 +382,7 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
@@ -389,17 +390,43 @@
                     <Border x:Name="PrimaryActiveBar" Grid.Row="0" Height="3" Background="{DynamicResource AccentBrush}"
                             Visibility="{Binding IsDualPane, Converter={StaticResource BoolToVis}}"/>
 
+                    <!-- 듀얼 모드 시 좌측 패널 전용 네비게이션 바 (우측 패널과 대칭) -->
+                    <Border x:Name="PrimaryDualNavBar" Grid.Row="1" Background="{DynamicResource SurfaceAltBrush}"
+                            BorderBrush="{DynamicResource BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="6,4"
+                            Visibility="{Binding IsDualPane, Converter={StaticResource BoolToVis}}">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                                <Button x:Name="PrimaryBackBtn" Content="←" Width="26" Height="26" Padding="0" Style="{StaticResource ToolbarIconButton}"
+                                        IsEnabled="{Binding ActiveTab.CanGoBack}" ToolTip="왼쪽 패널 뒤로" Click="PrimaryBack_Click"/>
+                                <Button x:Name="PrimaryForwardBtn" Content="→" Width="26" Height="26" Padding="0" Style="{StaticResource ToolbarIconButton}"
+                                        IsEnabled="{Binding ActiveTab.CanGoForward}" ToolTip="왼쪽 패널 앞으로" Click="PrimaryForward_Click"/>
+                                <Button x:Name="PrimaryUpBtn" Content="↑" Width="26" Height="26" Padding="0" Style="{StaticResource ToolbarIconButton}"
+                                        IsEnabled="{Binding ActiveTab.CanGoUp}" ToolTip="왼쪽 패널 상위 폴더" Click="PrimaryUp_Click"/>
+                                <Button Content="💻" Width="26" Height="26" Padding="0" Style="{StaticResource ToolbarIconButton}"
+                                        ToolTip="왼쪽 패널에서 내 PC(드라이브) 열기" Click="PrimaryThisPc_Click"/>
+                            </StackPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                <Button Content="⇄" Width="26" Height="26" Padding="0" Style="{StaticResource ToolbarIconButton}"
+                                        ToolTip="오른쪽 패널과 같은 폴더 열기" Click="PrimarySyncFromSecondary_Click"/>
+                                <Button Content="↻" Width="26" Height="26" Padding="0" Style="{StaticResource ToolbarIconButton}"
+                                        ToolTip="왼쪽 패널 새로고침" Click="PrimaryRefresh_Click"/>
+                            </StackPanel>
+                            <TextBox x:Name="PrimaryMiniAddressBox" Style="{StaticResource ModernTextBox}" Height="26" FontSize="12" Margin="4,0"
+                                     Text="{Binding ActiveTab.AddressDisplay, Mode=OneWay}" KeyDown="PrimaryMiniAddressBox_KeyDown"/>
+                        </DockPanel>
+                    </Border>
+
                     <!-- 검색 결과 배너 (검색 모드일 때만 표시) -->
-                    <Border Grid.Row="1" Background="{DynamicResource BadgeBgBrush}" Padding="10,5"
+                    <Border Grid.Row="2" Background="{DynamicResource BadgeBgBrush}" Padding="10,5"
                             Visibility="{Binding ActiveTab.IsSearchMode, Converter={StaticResource BoolToVis}}">
                         <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="검색 닫기" Style="{StaticResource ToolbarIconButton}" Padding="8,2" Click="ClearSearch_Click"/>
+                            <Button DockPanel.Dock="Right" Content="검색 닫기" Style="{StaticResource ToolbarIconButton}" Padding="8,2" Click="PrimaryClearSearch_Click"/>
                             <TextBlock Text="{Binding ActiveTab.SearchBadgeText}" Foreground="{DynamicResource BadgeFgBrush}" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center"/>
                         </DockPanel>
                     </Border>
 
                     <!-- 내 PC 드라이브 카드 뷰 -->
-                    <ScrollViewer Grid.Row="2" Padding="18" Visibility="{Binding ActiveTab.IsThisPc, Converter={StaticResource BoolToVis}}">
+                    <ScrollViewer Grid.Row="3" Padding="18" Visibility="{Binding ActiveTab.IsThisPc, Converter={StaticResource BoolToVis}}">
                         <StackPanel>
                             <TextBlock Text="장치 및 드라이브" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,12"/>
                             <ItemsControl ItemsSource="{Binding ActiveTab.ThisPcDrives}">
@@ -433,7 +460,7 @@
                     </ScrollViewer>
 
                     <!-- 가상화 메인 파일 리스트뷰 -->
-                    <ListView x:Name="PrimaryListView" Grid.Row="2"
+                    <ListView x:Name="PrimaryListView" Grid.Row="3"
                               ItemsSource="{Binding ActiveTab.Items}"
                               Background="Transparent" BorderThickness="0"
                               SelectionMode="Extended"
@@ -441,6 +468,7 @@
                               VirtualizingPanel.VirtualizationMode="Recycling"
                               ScrollViewer.IsDeferredScrollingEnabled="False"
                               AllowDrop="True"
+                              GridViewColumnHeader.Click="ColumnHeader_Click"
                               SelectionChanged="PrimaryListView_SelectionChanged"
                               MouseDoubleClick="PrimaryListView_MouseDoubleClick"
                               PreviewMouseLeftButtonDown="PrimaryListView_PreviewMouseLeftButtonDown"
@@ -460,10 +488,7 @@
                         </ListView.Style>
                         <ListView.View>
                             <GridView ColumnHeaderContainerStyle="{StaticResource GridViewHeaderStyle}">
-                                <GridViewColumn Width="340">
-                                    <GridViewColumn.Header>
-                                        <GridViewColumnHeader Content="이름" Tag="Name" Click="ColumnHeader_Click"/>
-                                    </GridViewColumn.Header>
+                                <GridViewColumn Header="이름" Width="340">
                                     <GridViewColumn.CellTemplate>
                                         <DataTemplate>
                                             <StackPanel Opacity="{Binding ItemOpacity}">
@@ -490,31 +515,16 @@
                                         </DataTemplate>
                                     </GridViewColumn.CellTemplate>
                                 </GridViewColumn>
-                                <GridViewColumn Width="140" DisplayMemberBinding="{Binding DateModifiedDisplay}">
-                                    <GridViewColumn.Header>
-                                        <GridViewColumnHeader Content="수정한 날짜" Tag="DateModified" Click="ColumnHeader_Click"/>
-                                    </GridViewColumn.Header>
-                                </GridViewColumn>
-                                <GridViewColumn Width="135" DisplayMemberBinding="{Binding TypeName}">
-                                    <GridViewColumn.Header>
-                                        <GridViewColumnHeader Content="유형" Tag="Type" Click="ColumnHeader_Click"/>
-                                    </GridViewColumn.Header>
-                                </GridViewColumn>
-                                <GridViewColumn Width="95">
-                                    <GridViewColumn.Header>
-                                        <GridViewColumnHeader Content="크기" Tag="Size" Click="ColumnHeader_Click"/>
-                                    </GridViewColumn.Header>
+                                <GridViewColumn Header="수정한 날짜" Width="140" DisplayMemberBinding="{Binding DateModifiedDisplay}"/>
+                                <GridViewColumn Header="유형" Width="135" DisplayMemberBinding="{Binding TypeName}"/>
+                                <GridViewColumn Header="크기" Width="95">
                                     <GridViewColumn.CellTemplate>
                                         <DataTemplate>
                                             <TextBlock Text="{Binding SizeDisplay}" HorizontalAlignment="Right" TextAlignment="Right"/>
                                         </DataTemplate>
                                     </GridViewColumn.CellTemplate>
                                 </GridViewColumn>
-                                <GridViewColumn Width="260" DisplayMemberBinding="{Binding DirectoryPath}">
-                                    <GridViewColumn.Header>
-                                        <GridViewColumnHeader Content="위치" Tag="Path" Click="ColumnHeader_Click"/>
-                                    </GridViewColumn.Header>
-                                </GridViewColumn>
+                                <GridViewColumn Header="위치" Width="260" DisplayMemberBinding="{Binding DirectoryPath}"/>
                             </GridView>
                         </ListView.View>
                     </ListView>
@@ -534,6 +544,7 @@
                         Visibility="{Binding IsDualPane, Converter={StaticResource BoolToVis}}">
                     <Grid>
                         <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="*"/>
@@ -566,8 +577,17 @@
                             </DockPanel>
                         </Border>
 
+                        <!-- 오른쪽 패널 검색 결과 배너 (오른쪽 패널에서 초고속 검색 시 표시) -->
+                        <Border x:Name="SecondarySearchBanner" Grid.Row="2" Background="{DynamicResource BadgeBgBrush}" Padding="10,5"
+                                Visibility="{Binding SecondaryTab.IsSearchMode, Converter={StaticResource BoolToVis}}">
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Content="검색 닫기" Style="{StaticResource ToolbarIconButton}" Padding="8,2" Click="SecondaryClearSearch_Click"/>
+                                <TextBlock Text="{Binding SecondaryTab.SearchBadgeText}" Foreground="{DynamicResource BadgeFgBrush}" FontWeight="SemiBold" FontSize="12" VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </Border>
+
                         <!-- 오른쪽 패널: 내 PC 드라이브 카드 뷰 -->
-                        <ScrollViewer Grid.Row="2" Padding="14" Visibility="{Binding SecondaryTab.IsThisPc, Converter={StaticResource BoolToVis}}">
+                        <ScrollViewer Grid.Row="3" Padding="14" Visibility="{Binding SecondaryTab.IsThisPc, Converter={StaticResource BoolToVis}}">
                             <StackPanel>
                                 <TextBlock Text="장치 및 드라이브 (오른쪽 패널)" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,10"/>
                                 <ItemsControl ItemsSource="{Binding SecondaryTab.ThisPcDrives}">
@@ -601,13 +621,14 @@
                         </ScrollViewer>
 
                         <!-- 오른쪽 패널: 가상화 파일 리스트뷰 -->
-                        <ListView x:Name="SecondaryListView" Grid.Row="2"
+                        <ListView x:Name="SecondaryListView" Grid.Row="3"
                                   ItemsSource="{Binding SecondaryTab.Items}"
                                   Background="Transparent" BorderThickness="0"
                                   SelectionMode="Extended"
                                   VirtualizingPanel.IsVirtualizing="True"
                                   VirtualizingPanel.VirtualizationMode="Recycling"
                                   AllowDrop="True"
+                                  GridViewColumnHeader.Click="SecondaryColumnHeader_Click"
                                   SelectionChanged="SecondaryListView_SelectionChanged"
                                   MouseDoubleClick="SecondaryListView_MouseDoubleClick"
                                   PreviewMouseLeftButtonDown="SecondaryListView_PreviewMouseLeftButtonDown"
@@ -627,34 +648,43 @@
                             </ListView.Style>
                             <ListView.View>
                                 <GridView ColumnHeaderContainerStyle="{StaticResource GridViewHeaderStyle}">
-                                    <GridViewColumn Width="260">
-                                        <GridViewColumn.Header>
-                                            <GridViewColumnHeader Content="이름" Tag="Name" Click="SecondaryColumnHeader_Click"/>
-                                        </GridViewColumn.Header>
+                                    <GridViewColumn Header="이름" Width="240">
                                         <GridViewColumn.CellTemplate>
                                             <DataTemplate>
-                                                <StackPanel Orientation="Horizontal" Opacity="{Binding ItemOpacity}">
-                                                    <Image Source="{Binding Icon}" Width="16" Height="16" Margin="0,0,6,0"/>
-                                                    <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis"/>
+                                                <StackPanel Opacity="{Binding ItemOpacity}">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <Image Source="{Binding Icon}" Width="16" Height="16" Margin="0,0,6,0"/>
+                                                        <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis"/>
+                                                    </StackPanel>
+                                                    <TextBlock Text="{Binding ContentSnippet}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"
+                                                               Margin="22,2,0,0" TextTrimming="CharacterEllipsis">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock">
+                                                                <Style.Triggers>
+                                                                    <Trigger Property="Text" Value="">
+                                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                                    </Trigger>
+                                                                    <Trigger Property="Text" Value="{x:Null}">
+                                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                                    </Trigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
                                                 </StackPanel>
                                             </DataTemplate>
                                         </GridViewColumn.CellTemplate>
                                     </GridViewColumn>
-                                    <GridViewColumn Width="125" DisplayMemberBinding="{Binding DateModifiedDisplay}">
-                                        <GridViewColumn.Header>
-                                            <GridViewColumnHeader Content="수정한 날짜" Tag="DateModified" Click="SecondaryColumnHeader_Click"/>
-                                        </GridViewColumn.Header>
-                                    </GridViewColumn>
-                                    <GridViewColumn Width="90">
-                                        <GridViewColumn.Header>
-                                            <GridViewColumnHeader Content="크기" Tag="Size" Click="SecondaryColumnHeader_Click"/>
-                                        </GridViewColumn.Header>
+                                    <GridViewColumn Header="수정한 날짜" Width="125" DisplayMemberBinding="{Binding DateModifiedDisplay}"/>
+                                    <GridViewColumn Header="유형" Width="110" DisplayMemberBinding="{Binding TypeName}"/>
+                                    <GridViewColumn Header="크기" Width="85">
                                         <GridViewColumn.CellTemplate>
                                             <DataTemplate>
                                                 <TextBlock Text="{Binding SizeDisplay}" HorizontalAlignment="Right" TextAlignment="Right"/>
                                             </DataTemplate>
                                         </GridViewColumn.CellTemplate>
                                     </GridViewColumn>
+                                    <GridViewColumn Header="위치" Width="220" DisplayMemberBinding="{Binding DirectoryPath}"/>
                                 </GridView>
                             </ListView.View>
                         </ListView>

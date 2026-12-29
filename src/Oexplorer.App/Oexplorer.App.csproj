@@ -11,9 +11,9 @@
     <AssemblyName>Oexplorer</AssemblyName>
     <RootNamespace>Oexplorer.App</RootNamespace>
     <ApplicationIcon>Assets\Oexplorer.ico</ApplicationIcon>
-    <Version>1.0.0</Version>
-    <AssemblyVersion>1.0.0.0</AssemblyVersion>
-    <FileVersion>1.0.0.0</FileVersion>
+    <Version>1.0.1</Version>
+    <AssemblyVersion>1.0.1.0</AssemblyVersion>
+    <FileVersion>1.0.1.0</FileVersion>
     <Product>Oexplorer</Product>
     <Company>Oexplorer</Company>
     <Description>TechnoteFastSearch 엔진 기반 초고속 대체 Windows 파일 탐색기</Description>

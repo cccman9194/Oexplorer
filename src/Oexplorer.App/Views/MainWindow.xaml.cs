@@ -57,6 +57,7 @@ public partial class MainWindow : Window
     private void SetActivePane(bool secondary)
     {
         _isSecondaryFocused = secondary && _vm.IsDualPane;
+        _vm.IsSecondaryFocused = _isSecondaryFocused;
         var accent = (Brush)FindResource("AccentBrush");
         PrimaryActiveBar.Background = _isSecondaryFocused ? Brushes.Transparent : accent;
         SecondaryActiveBar.Background = _isSecondaryFocused ? accent : Brushes.Transparent;
@@ -186,13 +187,13 @@ public partial class MainWindow : Window
         }
     }
 
-    // ==================== 네비게이션 & 주소창 ====================
-    private void Back_Click(object sender, RoutedEventArgs e) => _vm.ActiveTab?.GoBack();
-    private void Forward_Click(object sender, RoutedEventArgs e) => _vm.ActiveTab?.GoForward();
-    private void Up_Click(object sender, RoutedEventArgs e) => _vm.ActiveTab?.GoUp();
+    // ==================== 네비게이션 & 주소창 (포커스 패널 자동 연동) ====================
+    private void Back_Click(object sender, RoutedEventArgs e) => GetFocusedTab()?.GoBack();
+    private void Forward_Click(object sender, RoutedEventArgs e) => GetFocusedTab()?.GoForward();
+    private void Up_Click(object sender, RoutedEventArgs e) => GetFocusedTab()?.GoUp();
     private void Refresh_Click(object sender, RoutedEventArgs e)
     {
-        _vm.ActiveTab?.Refresh();
+        GetFocusedTab()?.Refresh();
         _vm.RefreshDrivesAndRecycle();
     }
 
@@ -200,7 +201,7 @@ public partial class MainWindow : Window
     {
         if (sender is Button btn && btn.Tag is string path)
         {
-            _vm.ActiveTab?.Navigate(path);
+            GetFocusedTab()?.Navigate(path);
             e.Handled = true;
         }
     }
@@ -215,7 +216,7 @@ public partial class MainWindow : Window
 
     private void EnterAddressEditMode()
     {
-        var tab = _vm.ActiveTab;
+        var tab = GetFocusedTab();
         if (tab is null) return;
         AddressTextBox.Text = tab.CurrentPath == TabViewModel.ThisPcPath ? "내 PC" : tab.CurrentPath;
         BreadcrumbBar.Visibility = Visibility.Collapsed;
@@ -236,7 +237,7 @@ public partial class MainWindow : Window
         {
             var target = AddressTextBox.Text.Trim();
             ExitAddressEditMode();
-            _vm.ActiveTab?.Navigate(target);
+            GetFocusedTab()?.Navigate(target);
             e.Handled = true;
         }
         else if (e.Key == Key.Escape)
@@ -248,25 +249,33 @@ public partial class MainWindow : Window
 
     private void AddressTextBox_LostFocus(object sender, RoutedEventArgs e) => ExitAddressEditMode();
 
-    // ==================== 검색 ====================
+    // ==================== 검색 (좌/우 포커스 패널 자동 연동) ====================
     private void ClearSearch_Click(object sender, RoutedEventArgs e)
-    {
-        _vm.ActiveTab?.ClearSearch();
-    }
+        => GetFocusedTab()?.ClearSearch();
+
+    private void PrimaryClearSearch_Click(object sender, RoutedEventArgs e)
+        => _vm.ActiveTab?.ClearSearch();
+
+    private void SecondaryClearSearch_Click(object sender, RoutedEventArgs e)
+        => _vm.SecondaryTab?.ClearSearch();
 
     private void SearchTextBox_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape)
         {
-            _vm.ActiveTab?.ClearSearch();
-            PrimaryListView.Focus();
+            GetFocusedTab()?.ClearSearch();
+            GetFocusedListView().Focus();
             e.Handled = true;
         }
-        else if (e.Key == Key.Down && PrimaryListView.Items.Count > 0)
+        else if (e.Key == Key.Down)
         {
-            PrimaryListView.SelectedIndex = 0;
-            PrimaryListView.Focus();
-            e.Handled = true;
+            var lv = GetFocusedListView();
+            if (lv.Items.Count > 0)
+            {
+                lv.SelectedIndex = 0;
+                lv.Focus();
+                e.Handled = true;
+            }
         }
     }
 
@@ -577,11 +586,25 @@ public partial class MainWindow : Window
         }
     }
 
+    private static SortColumn? ParseSortColumnFromHeader(object? headerContent)
+    {
+        return (headerContent as string) switch
+        {
+            "이름" => SortColumn.Name,
+            "수정한 날짜" => SortColumn.DateModified,
+            "유형" => SortColumn.Type,
+            "크기" => SortColumn.Size,
+            "위치" => SortColumn.Path,
+            _ => null
+        };
+    }
+
     private void ColumnHeader_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is GridViewColumnHeader hdr && hdr.Tag is string colName && Enum.TryParse<SortColumn>(colName, out var col))
+        if (e.OriginalSource is GridViewColumnHeader hdr && hdr.Role != GridViewColumnHeaderRole.Padding)
         {
-            _vm.ActiveTab?.ApplySort(col);
+            var col = ParseSortColumnFromHeader(hdr.Content);
+            if (col.HasValue) _vm.ActiveTab?.ApplySort(col.Value);
         }
     }
 
@@ -830,12 +853,35 @@ public partial class MainWindow : Window
         }
     }
 
-    // ==================== 듀얼 패널 보조 창 ====================
+    // ==================== 듀얼 패널 좌측/우측 전용 네비게이션 ====================
     private void PrimaryPane_PreviewMouseDown(object sender, MouseButtonEventArgs e)
         => SetActivePane(false);
 
     private void SecondaryPane_PreviewMouseDown(object sender, MouseButtonEventArgs e)
         => SetActivePane(true);
+
+    private void PrimaryBack_Click(object sender, RoutedEventArgs e) { SetActivePane(false); _vm.ActiveTab?.GoBack(); }
+    private void PrimaryForward_Click(object sender, RoutedEventArgs e) { SetActivePane(false); _vm.ActiveTab?.GoForward(); }
+    private void PrimaryUp_Click(object sender, RoutedEventArgs e) { SetActivePane(false); _vm.ActiveTab?.GoUp(); }
+    private void PrimaryThisPc_Click(object sender, RoutedEventArgs e) { SetActivePane(false); _vm.ActiveTab?.Navigate(TabViewModel.ThisPcPath); }
+    private void PrimaryRefresh_Click(object sender, RoutedEventArgs e) { SetActivePane(false); _vm.ActiveTab?.Refresh(); }
+
+    private void PrimarySyncFromSecondary_Click(object sender, RoutedEventArgs e)
+    {
+        SetActivePane(false);
+        if (_vm.SecondaryTab is not null)
+            _vm.ActiveTab?.Navigate(_vm.SecondaryTab.CurrentPath);
+    }
+
+    private void PrimaryMiniAddressBox_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            SetActivePane(false);
+            _vm.ActiveTab?.Navigate(PrimaryMiniAddressBox.Text.Trim());
+            e.Handled = true;
+        }
+    }
 
     private void SecondaryBack_Click(object sender, RoutedEventArgs e) { SetActivePane(true); _vm.SecondaryTab?.GoBack(); }
     private void SecondaryForward_Click(object sender, RoutedEventArgs e) { SetActivePane(true); _vm.SecondaryTab?.GoForward(); }
@@ -860,8 +906,11 @@ public partial class MainWindow : Window
     private void SecondaryColumnHeader_Click(object sender, RoutedEventArgs e)
     {
         SetActivePane(true);
-        if (sender is GridViewColumnHeader hdr && hdr.Tag is string colName && Enum.TryParse<SortColumn>(colName, out var col))
-            _vm.SecondaryTab?.ApplySort(col);
+        if (e.OriginalSource is GridViewColumnHeader hdr && hdr.Role != GridViewColumnHeaderRole.Padding)
+        {
+            var col = ParseSortColumnFromHeader(hdr.Content);
+            if (col.HasValue) _vm.SecondaryTab?.ApplySort(col.Value);
+        }
     }
 
     private void SecondaryAddressBox_KeyDown(object sender, KeyEventArgs e)

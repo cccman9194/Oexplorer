@@ -33,6 +33,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private PreviewResult? _currentPreview;
     private string _recycleBinSubtitle = "비어 있음";
     private bool _restoringSession;
+    private bool _isSecondaryFocused;
 
     public ObservableCollection<TabViewModel> Tabs { get; } = new();
     public ObservableCollection<SidebarLocation> QuickAccessItems { get; } = new();
@@ -130,6 +131,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                 _activeTab = value;
                 if (_activeTab is not null) _activeTab.IsActive = true;
                 OnPropertyChanged();
+                OnPropertyChanged(nameof(FocusedTab));
+                OnPropertyChanged(nameof(SearchPlaceholder));
                 SaveSession();
             }
         }
@@ -138,8 +141,43 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public TabViewModel? SecondaryTab
     {
         get => _secondaryTab;
-        set { _secondaryTab = value; OnPropertyChanged(); }
+        set
+        {
+            if (_secondaryTab != value)
+            {
+                _secondaryTab = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(FocusedTab));
+                OnPropertyChanged(nameof(SearchPlaceholder));
+            }
+        }
     }
+
+    public bool IsSecondaryFocused
+    {
+        get => _isSecondaryFocused && _isDualPane;
+        set
+        {
+            bool next = value && _isDualPane;
+            if (_isSecondaryFocused != next)
+            {
+                _isSecondaryFocused = next;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(FocusedTab));
+                OnPropertyChanged(nameof(SearchPlaceholder));
+            }
+        }
+    }
+
+    public TabViewModel? FocusedTab
+        => (_isDualPane && _isSecondaryFocused && _secondaryTab is not null)
+            ? _secondaryTab
+            : _activeTab;
+
+    public string SearchPlaceholder
+        => _isDualPane
+            ? (_isSecondaryFocused ? "초고속 검색 [오른쪽 패널] (초성·ext:·size:·dm:)" : "초고속 검색 [왼쪽 패널] (초성·ext:·size:·dm:)")
+            : "초고속 검색 (초성·ext:·size:·dm:)";
 
     public bool IsDualPane
     {
@@ -149,6 +187,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             if (_isDualPane != value)
             {
                 _isDualPane = value;
+                if (!value) _isSecondaryFocused = false;
                 _settings.DualPaneEnabled = value;
                 _settings.Save();
                 if (value && SecondaryTab is null)
@@ -161,6 +200,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                     SecondaryTab = CreateTab(startPath, addToTabList: false);
                 }
                 OnPropertyChanged();
+                OnPropertyChanged(nameof(IsSecondaryFocused));
+                OnPropertyChanged(nameof(FocusedTab));
+                OnPropertyChanged(nameof(SearchPlaceholder));
                 SaveSession();
             }
         }
