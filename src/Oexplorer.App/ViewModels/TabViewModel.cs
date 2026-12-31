@@ -47,12 +47,30 @@ public sealed class TabViewModel : INotifyPropertyChanged, IDisposable
     private double _lastSearchMs;
     private int _totalMatches;
     private string _searchBadgeText = string.Empty;
+    private string? _pendingSelectPath;
+    private bool _deferredRefresh;
 
     public ObservableCollection<FileItemViewModel> Items { get; } = new();
     public ObservableCollection<BreadcrumbSegment> Breadcrumbs { get; } = new();
     public ObservableCollection<DriveSummary> ThisPcDrives { get; } = new();
 
     public event Action? StateChanged;
+    public event Action<string?>? DirectoryLoaded;
+
+    public string? PendingSelectPath
+    {
+        get => _pendingSelectPath;
+        set => _pendingSelectPath = value;
+    }
+
+    public bool HasActiveInlineRename => Items.Any(i => i.IsRenaming);
+
+    public void FlushDeferredRefresh()
+    {
+        if (!_deferredRefresh) return;
+        _deferredRefresh = false;
+        if (!IsSearchMode) _ = LoadDirectoryAsync();
+    }
 
     public TabViewModel(FileIndex index, ContentIndex? contentIndex, IconAndThumbCache iconCache, AppSettings settings, string initialPath)
     {
@@ -416,6 +434,11 @@ public sealed class TabViewModel : INotifyPropertyChanged, IDisposable
                 lastRefresh = now;
                 Application.Current?.Dispatcher.BeginInvoke(() =>
                 {
+                    if (HasActiveInlineRename)
+                    {
+                        _deferredRefresh = true;
+                        return;
+                    }
                     if (!IsSearchMode) _ = LoadDirectoryAsync();
                 });
             }
@@ -566,6 +589,9 @@ public sealed class TabViewModel : INotifyPropertyChanged, IDisposable
         foreach (var vm in vms) Items.Add(vm);
         TotalMatches = vms.Count;
         StateChanged?.Invoke();
+        string? pending = _pendingSelectPath;
+        _pendingSelectPath = null;
+        DirectoryLoaded?.Invoke(pending);
     }
 
     private void TriggerSearchDebounced(bool immediate = false)

@@ -12,6 +12,8 @@ public sealed class FileItemViewModel : INotifyPropertyChanged
     private ImageSource? _icon;
     private ImageSource? _thumbnail;
     private bool _isCut;
+    private bool _isRenaming;
+    private string _editName = string.Empty;
     private bool _thumbRequested;
     private readonly IconAndThumbCache _iconCache;
     private readonly CancellationToken _viewCt;
@@ -48,22 +50,90 @@ public sealed class FileItemViewModel : INotifyPropertyChanged
             : string.Empty;
     }
 
-    public string Name { get; }
-    public string DisplayName { get; }
-    public string FullPath { get; }
+    public string Name { get; private set; }
+    public string DisplayName { get; private set; }
+    public string FullPath { get; private set; }
     public string DirectoryPath { get; }
-    public string Extension { get; }
+    public string Extension { get; private set; }
     public bool IsDirectory { get; }
     public long Size { get; }
     public long MTimeTicks { get; }
     public bool IsHidden { get; }
-    public string TypeName { get; }
+    public string TypeName { get; private set; }
     public string SizeDisplay { get; }
     public string DateModifiedDisplay { get; }
     public string? ContentSnippet { get; }
     public double Score { get; }
 
     public double ItemOpacity => IsCut || IsHidden ? 0.55 : 1.0;
+
+    public bool IsRenaming
+    {
+        get => _isRenaming;
+        set
+        {
+            if (_isRenaming != value)
+            {
+                _isRenaming = value;
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(IsNotRenaming));
+            }
+        }
+    }
+
+    public bool IsNotRenaming => !_isRenaming;
+
+    public string EditName
+    {
+        get => _editName;
+        set
+        {
+            if (_editName != value)
+            {
+                _editName = value;
+                OnPropertyChanged();
+            }
+        }
+    }
+
+    public void BeginRename(bool showExtensions)
+    {
+        EditName = (!IsDirectory && !showExtensions)
+            ? DisplayName
+            : Name;
+        IsRenaming = true;
+    }
+
+    public void CancelRename()
+    {
+        IsRenaming = false;
+        EditName = string.Empty;
+    }
+
+    public void ApplyRenamed(string newName, string newFullPath, bool showExtensions)
+    {
+        Name = newName;
+        FullPath = newFullPath;
+        Extension = IsDirectory ? string.Empty : Path.GetExtension(newName);
+        DisplayName = (!IsDirectory && !showExtensions)
+            ? Path.GetFileNameWithoutExtension(newName)
+            : newName;
+        if (string.IsNullOrEmpty(DisplayName)) DisplayName = newName;
+
+        var (ic, typeName) = _iconCache.GetSmallIconFast(newFullPath, IsDirectory);
+        if (ic is not null) Icon = ic;
+        TypeName = string.IsNullOrWhiteSpace(typeName)
+            ? (IsDirectory ? "파일 폴더" : (string.IsNullOrEmpty(Extension) ? "파일" : $"{Extension.TrimStart('.').ToUpperInvariant()} 파일"))
+            : typeName;
+
+        IsRenaming = false;
+        EditName = string.Empty;
+        OnPropertyChanged(nameof(Name));
+        OnPropertyChanged(nameof(DisplayName));
+        OnPropertyChanged(nameof(FullPath));
+        OnPropertyChanged(nameof(Extension));
+        OnPropertyChanged(nameof(TypeName));
+    }
 
     public bool IsCut
     {

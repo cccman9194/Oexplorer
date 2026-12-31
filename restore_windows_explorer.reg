@@ -1,0 +1,18 @@
+Windows Registry Editor Version 5.00
+
+; =============================================================================
+; Restore Default Windows File Explorer (Removes only Oexplorer default overrides)
+; Preserves all existing context menus (Oexplorer, Bandizip, PowerToys, etc.)
+; =============================================================================
+
+[HKEY_CURRENT_USER\Software\Classes\Directory\shell]
+@=-
+
+[-HKEY_CURRENT_USER\Software\Classes\Directory\shell\open]
+
+[HKEY_CURRENT_USER\Software\Classes\Drive\shell]
+@=-
+
+[-HKEY_CURRENT_USER\Software\Classes\Drive\shell\open]
+
+[-HKEY_CURRENT_USER\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}]

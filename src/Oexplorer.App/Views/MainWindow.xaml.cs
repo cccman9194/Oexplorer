@@ -1,10 +1,13 @@
 using System.Collections.Specialized;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Oexplorer.App.Interop;
 using Oexplorer.App.Services;
 using Oexplorer.App.ViewModels;
@@ -14,11 +17,41 @@ namespace Oexplorer.App.Views;
 
 public partial class MainWindow : Window
 {
+    [DllImport("user32.dll")]
+    private static extern uint GetDoubleClickTime();
+
+    private static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
     private readonly MainViewModel _vm;
     private readonly ViewBase _detailsView;
+    private readonly DispatcherTimer _slowRenameTimer = new();
     private Point _dragStartPoint;
     private bool _isDragging;
+    private bool _canStartItemDrag;
+    private ListView? _dragStartListView;
     private bool _isSecondaryFocused;
+    private double _leftEdgeDragStartX;
+    private double _leftEdgeDragStartPrimaryWidth;
+    private double _leftEdgeDragTotalWidth;
+    private ScrollViewer? _primaryListScrollViewer;
+    private ScrollBar? _primaryVScrollBar;
+    private ScrollBar? _primaryHScrollBar;
+    private TabViewModel? _hookedPrimaryTab;
+    private TabViewModel? _hookedSecondaryTab;
+
+    // 느린 좌클릭 2번(Slow Double-Click) & 인라인 이름 바꾸기 상태
+    private ListView? _slowRenameListView;
+    private FileItemViewModel? _slowRenameCandidate;
+    private bool _slowRenameArmedOnMouseDown;
+    private Point _slowRenameMouseDownPos;
+    private FileItemViewModel? _activeRenameItem;
+    private ListView? _activeRenameListView;
+    private bool _isCommittingRename;
 
     public MainWindow(string? startupPath = null)
     {
@@ -26,6 +59,7 @@ public partial class MainWindow : Window
         _vm = new MainViewModel(startupPath);
         DataContext = _vm;
         _detailsView = PrimaryListView.View;
+        _slowRenameTimer.Tick += SlowRenameTimer_Tick;
 
         Width = Math.Max(920, _vm.Settings.WindowWidth);
         Height = Math.Max(580, _vm.Settings.WindowHeight);
@@ -46,7 +80,62 @@ public partial class MainWindow : Window
             SetActivePane(false);
             UpdateSelectionStatus();
             AttachTabHooks();
+            HookPrimaryTabSelection(_vm.ActiveTab);
+            HookSecondaryTabSelection(_vm.SecondaryTab);
+            PrimaryListView.LayoutUpdated += (_, _) => UpdatePrimaryLeftEdgeSplitterPosition();
+            UpdatePrimaryLeftEdgeSplitterPosition();
         };
+    }
+
+    private void HookPrimaryTabSelection(TabViewModel? tab)
+    {
+        if (_hookedPrimaryTab == tab) return;
+        if (_hookedPrimaryTab is not null)
+            _hookedPrimaryTab.DirectoryLoaded -= OnPrimaryDirectoryLoaded;
+        _hookedPrimaryTab = tab;
+        if (_hookedPrimaryTab is not null)
+            _hookedPrimaryTab.DirectoryLoaded += OnPrimaryDirectoryLoaded;
+    }
+
+    private void HookSecondaryTabSelection(TabViewModel? tab)
+    {
+        if (_hookedSecondaryTab == tab) return;
+        if (_hookedSecondaryTab is not null)
+            _hookedSecondaryTab.DirectoryLoaded -= OnSecondaryDirectoryLoaded;
+        _hookedSecondaryTab = tab;
+        if (_hookedSecondaryTab is not null)
+            _hookedSecondaryTab.DirectoryLoaded += OnSecondaryDirectoryLoaded;
+    }
+
+    private void OnPrimaryDirectoryLoaded(string? pendingSelectPath)
+    {
+        UpdateSelectionStatus();
+        if (!string.IsNullOrWhiteSpace(pendingSelectPath))
+            TrySelectPathInListView(PrimaryListView, _vm.ActiveTab, pendingSelectPath);
+    }
+
+    private void OnSecondaryDirectoryLoaded(string? pendingSelectPath)
+    {
+        if (_isSecondaryFocused) UpdateSelectionStatus();
+        if (!string.IsNullOrWhiteSpace(pendingSelectPath))
+            TrySelectPathInListView(SecondaryListView, _vm.SecondaryTab, pendingSelectPath);
+    }
+
+    private void TrySelectPathInListView(ListView lv, TabViewModel? tab, string fullPath)
+    {
+        if (tab is null) return;
+        var match = tab.Items.FirstOrDefault(i => string.Equals(i.FullPath, fullPath, StringComparison.OrdinalIgnoreCase));
+        if (match is not null)
+        {
+            lv.SelectedItems.Clear();
+            lv.SelectedItem = match;
+            lv.ScrollIntoView(match);
+            if (lv.ItemContainerGenerator.ContainerFromItem(match) is ListViewItem lvi)
+                lvi.Focus();
+            else
+                lv.Focus();
+            UpdateSelectionStatus();
+        }
     }
 
     private IntPtr Hwnd => new WindowInteropHelper(this).Handle;
@@ -71,23 +160,24 @@ public partial class MainWindow : Window
 
     private void UpdatePaneLayout()
     {
-        if (_vm.Settings.SidebarWidth >= 150 && _vm.Settings.SidebarWidth <= 420)
+        if (_vm.Settings.SidebarWidth >= 140 && _vm.Settings.SidebarWidth <= 460)
             SidebarCol.Width = new GridLength(_vm.Settings.SidebarWidth);
 
         if (_vm.IsDualPane)
         {
             double pRatio = _vm.Settings.DualPanePrimaryRatio > 0.05 ? _vm.Settings.DualPanePrimaryRatio : 1.0;
             double sRatio = _vm.Settings.DualPaneSecondaryRatio > 0.05 ? _vm.Settings.DualPaneSecondaryRatio : 1.0;
-            PrimaryPaneCol.MinWidth = 180;
+            PrimaryPaneCol.MinWidth = 150;
             PrimaryPaneCol.Width = new GridLength(pRatio, GridUnitType.Star);
-            DualSplitterCol.Width = new GridLength(6);
-            SecondaryPaneCol.MinWidth = 180;
+            DualSplitterCol.Width = new GridLength(8);
+            SecondaryPaneCol.MinWidth = 150;
             SecondaryPaneCol.Width = new GridLength(sRatio, GridUnitType.Star);
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, EnsureDualPaneNameColumnsVisible);
         }
         else
         {
             _isSecondaryFocused = false;
-            PrimaryPaneCol.MinWidth = 180;
+            PrimaryPaneCol.MinWidth = 150;
             PrimaryPaneCol.Width = new GridLength(1, GridUnitType.Star);
             DualSplitterCol.Width = new GridLength(0);
             SecondaryPaneCol.MinWidth = 0;
@@ -96,9 +186,9 @@ public partial class MainWindow : Window
 
         if (_vm.IsPreviewVisible)
         {
-            PreviewSplitterCol.Width = new GridLength(5);
+            PreviewSplitterCol.Width = new GridLength(6);
             PreviewPaneCol.MinWidth = 180;
-            double pw = _vm.Settings.PreviewWidth >= 180 && _vm.Settings.PreviewWidth <= 520 ? _vm.Settings.PreviewWidth : 280;
+            double pw = _vm.Settings.PreviewWidth >= 180 && _vm.Settings.PreviewWidth <= 540 ? _vm.Settings.PreviewWidth : 280;
             PreviewPaneCol.Width = new GridLength(pw);
         }
         else
@@ -106,6 +196,137 @@ public partial class MainWindow : Window
             PreviewSplitterCol.Width = new GridLength(0);
             PreviewPaneCol.MinWidth = 0;
             PreviewPaneCol.Width = new GridLength(0);
+        }
+
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, UpdatePrimaryLeftEdgeSplitterPosition);
+    }
+
+    private void UpdatePrimaryLeftEdgeSplitterPosition()
+    {
+        if (!_vm.IsDualPane || _vm.ActiveTab?.IsThisPc == true)
+        {
+            if (PrimaryLeftEdgeSplitterThumb.Visibility != Visibility.Collapsed)
+                PrimaryLeftEdgeSplitterThumb.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (_primaryListScrollViewer is null || !PrimaryListView.IsAncestorOf(_primaryListScrollViewer))
+        {
+            _primaryListScrollViewer = FindVisualDescendant<ScrollViewer>(PrimaryListView);
+            _primaryVScrollBar = _primaryListScrollViewer?.Template?.FindName("PART_VerticalScrollBar", _primaryListScrollViewer) as ScrollBar;
+            _primaryHScrollBar = _primaryListScrollViewer?.Template?.FindName("PART_HorizontalScrollBar", _primaryListScrollViewer) as ScrollBar;
+        }
+
+        bool hasVBar = _primaryVScrollBar is { Visibility: Visibility.Visible, ActualWidth: > 0 }
+            && _primaryListScrollViewer is { ComputedVerticalScrollBarVisibility: Visibility.Visible };
+        if (!hasVBar)
+        {
+            if (PrimaryLeftEdgeSplitterThumb.Visibility != Visibility.Collapsed)
+                PrimaryLeftEdgeSplitterThumb.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        double rightOffset = Math.Max(0, _primaryVScrollBar!.ActualWidth - 2);
+        double bottomOffset = _primaryHScrollBar is { Visibility: Visibility.Visible, ActualHeight: > 0 }
+            ? _primaryHScrollBar.ActualHeight
+            : 0;
+        var targetMargin = new Thickness(0, 0, rightOffset, bottomOffset);
+
+        if (PrimaryLeftEdgeSplitterThumb.Margin != targetMargin)
+            PrimaryLeftEdgeSplitterThumb.Margin = targetMargin;
+        if (PrimaryLeftEdgeSplitterThumb.Visibility != Visibility.Visible)
+            PrimaryLeftEdgeSplitterThumb.Visibility = Visibility.Visible;
+    }
+
+    private void PrimaryLeftEdgeSplitter_DragStarted(object sender, DragStartedEventArgs e)
+    {
+        if (!_vm.IsDualPane) return;
+        _leftEdgeDragStartX = Mouse.GetPosition(DualPaneHostGrid).X;
+        _leftEdgeDragStartPrimaryWidth = PrimaryPaneCol.ActualWidth;
+        _leftEdgeDragTotalWidth = PrimaryPaneCol.ActualWidth + SecondaryPaneCol.ActualWidth;
+    }
+
+    private void PrimaryLeftEdgeSplitter_DragDelta(object sender, DragDeltaEventArgs e)
+    {
+        if (!_vm.IsDualPane || _leftEdgeDragTotalWidth <= 0) return;
+
+        double currentX = Mouse.GetPosition(DualPaneHostGrid).X;
+        double delta = currentX - _leftEdgeDragStartX;
+        double minPrimary = Math.Max(150, PrimaryPaneCol.MinWidth);
+        double minSecondary = Math.Max(150, SecondaryPaneCol.MinWidth);
+        double maxPrimary = Math.Max(minPrimary, _leftEdgeDragTotalWidth - minSecondary);
+        double newPrimary = Math.Clamp(_leftEdgeDragStartPrimaryWidth + delta, minPrimary, maxPrimary);
+
+        double pRatio = newPrimary / _leftEdgeDragTotalWidth;
+        PrimaryPaneCol.Width = new GridLength(pRatio, GridUnitType.Star);
+        SecondaryPaneCol.Width = new GridLength(1.0 - pRatio, GridUnitType.Star);
+    }
+
+    private void PrimaryLeftEdgeSplitter_DragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        DualPaneSplitter_DragCompleted(sender, e);
+    }
+
+    private void EnsureDualPaneNameColumnsVisible()
+    {
+        if (!_vm.IsDualPane) return;
+
+        double primaryAvail = PrimaryPaneCol.ActualWidth;
+        if (primaryAvail > 160 && PrimaryNameColumn.ActualWidth > primaryAvail - 85)
+        {
+            PrimaryNameColumn.Width = Math.Max(140, Math.Min(240, primaryAvail - 110));
+        }
+
+        double secondaryAvail = SecondaryPaneCol.ActualWidth;
+        if (secondaryAvail > 160 && SecondaryNameColumn.ActualWidth > secondaryAvail - 85)
+        {
+            SecondaryNameColumn.Width = Math.Max(140, Math.Min(240, secondaryAvail - 110));
+        }
+    }
+
+    private void SidebarSplitter_DragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        if (SidebarCol.ActualWidth >= 140)
+        {
+            _vm.Settings.SidebarWidth = SidebarCol.ActualWidth;
+            _vm.Settings.Save();
+        }
+    }
+
+    private void DualPaneSplitter_DragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        if (!_vm.IsDualPane) return;
+        double pWidth = PrimaryPaneCol.ActualWidth;
+        double sWidth = SecondaryPaneCol.ActualWidth;
+        double total = pWidth + sWidth;
+        if (total <= 0) return;
+
+        double pRatio = Math.Clamp(pWidth / total, 0.1, 0.9);
+        double sRatio = 1.0 - pRatio;
+        _vm.Settings.DualPanePrimaryRatio = pRatio;
+        _vm.Settings.DualPaneSecondaryRatio = sRatio;
+        PrimaryPaneCol.Width = new GridLength(pRatio, GridUnitType.Star);
+        SecondaryPaneCol.Width = new GridLength(sRatio, GridUnitType.Star);
+        _vm.Settings.Save();
+    }
+
+    private void DualPaneSplitter_MouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (!_vm.IsDualPane) return;
+        _vm.Settings.DualPanePrimaryRatio = 0.5;
+        _vm.Settings.DualPaneSecondaryRatio = 0.5;
+        PrimaryPaneCol.Width = new GridLength(0.5, GridUnitType.Star);
+        SecondaryPaneCol.Width = new GridLength(0.5, GridUnitType.Star);
+        _vm.Settings.Save();
+        e.Handled = true;
+    }
+
+    private void PreviewSplitter_DragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        if (_vm.IsPreviewVisible && PreviewPaneCol.ActualWidth >= 180)
+        {
+            _vm.Settings.PreviewWidth = PreviewPaneCol.ActualWidth;
+            _vm.Settings.Save();
         }
     }
 
@@ -115,11 +336,15 @@ public partial class MainWindow : Window
         {
             if (e.PropertyName == nameof(MainViewModel.ActiveTab))
             {
+                CancelPendingSlowRename();
+                CancelInlineRename(restoreFocus: false);
                 SetActivePane(false);
+                HookPrimaryTabSelection(_vm.ActiveTab);
                 ApplyViewMode(_vm.ActiveTab?.ViewMode ?? ViewModeKind.Details);
             }
             else if (e.PropertyName == nameof(MainViewModel.IsDualPane) || e.PropertyName == nameof(MainViewModel.IsPreviewVisible))
             {
+                HookSecondaryTabSelection(_vm.SecondaryTab);
                 UpdatePaneLayout();
                 SetActivePane(_isSecondaryFocused);
             }
@@ -422,7 +647,8 @@ public partial class MainWindow : Window
         var dlg = new InputDialog("새 폴더 만들기", "새 폴더 이름을 입력하세요:", "새 폴더") { Owner = this };
         if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(dlg.Value))
         {
-            ShellFileOps.CreateNewFolder(tab.CurrentPath, dlg.Value.Trim());
+            string? created = ShellFileOps.CreateNewFolder(tab.CurrentPath, dlg.Value.Trim());
+            if (!string.IsNullOrWhiteSpace(created)) tab.PendingSelectPath = created;
             tab.Refresh();
         }
     }
@@ -434,7 +660,8 @@ public partial class MainWindow : Window
         var dlg = new InputDialog("새 텍스트 문서", "파일 이름을 입력하세요 (확장자 제외):", "새 텍스트 문서") { Owner = this };
         if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(dlg.Value))
         {
-            ShellFileOps.CreateNewTextFile(tab.CurrentPath, dlg.Value.Trim());
+            string? created = ShellFileOps.CreateNewTextFile(tab.CurrentPath, dlg.Value.Trim());
+            if (!string.IsNullOrWhiteSpace(created)) tab.PendingSelectPath = created;
             tab.Refresh();
         }
     }
@@ -479,18 +706,360 @@ public partial class MainWindow : Window
 
     private void Rename_Click(object sender, RoutedEventArgs e)
     {
-        var sel = GetSelectedItems();
+        CancelPendingSlowRename();
+        var lv = GetFocusedListView();
+        var sel = lv.SelectedItems.OfType<FileItemViewModel>().ToList();
         if (sel.Count != 1) return;
-        var item = sel[0];
-        var dlg = new InputDialog("이름 바꾸기", "새 이름을 입력하세요:", item.Name, selectFileNameOnly: !item.IsDirectory) { Owner = this };
-        if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(dlg.Value) && dlg.Value != item.Name)
+        BeginInlineRename(lv, sel[0]);
+    }
+
+    // ==================== 인라인 이름 바꾸기 (우클릭 · 느린 좌클릭 2번 · F2) ====================
+    private TabViewModel? GetTabForListView(ListView lv)
+        => ReferenceEquals(lv, SecondaryListView) ? _vm.SecondaryTab : _vm.ActiveTab;
+
+    private static bool CanRenameItem(TabViewModel? tab, FileItemViewModel item)
+    {
+        if (tab is null) return false;
+        if (tab.CurrentPath == TabViewModel.ThisPcPath || tab.CurrentPath == TabViewModel.RecycleBinPath)
+            return false;
+        return !string.IsNullOrWhiteSpace(item.FullPath) && (File.Exists(item.FullPath) || Directory.Exists(item.FullPath));
+    }
+
+    private void CancelPendingSlowRename()
+    {
+        _slowRenameTimer.Stop();
+        _slowRenameArmedOnMouseDown = false;
+        _slowRenameCandidate = null;
+        _slowRenameListView = null;
+    }
+
+    private void SlowRenameTimer_Tick(object? sender, EventArgs e)
+    {
+        _slowRenameTimer.Stop();
+        var lv = _slowRenameListView;
+        var item = _slowRenameCandidate;
+        _slowRenameListView = null;
+        _slowRenameCandidate = null;
+
+        if (lv is null || item is null || !IsActive) return;
+        if (lv.SelectedItems.Count == 1 && ReferenceEquals(lv.SelectedItem, item))
         {
-            if (ShellFileOps.RenameItem(item.FullPath, dlg.Value.Trim(), Hwnd))
+            BeginInlineRename(lv, item);
+        }
+    }
+
+    private void BeginInlineRenameByPath(ListView lv, string fullPath)
+    {
+        var tab = GetTabForListView(lv);
+        if (tab is null) return;
+        var item = tab.Items.FirstOrDefault(i => string.Equals(i.FullPath, fullPath, StringComparison.OrdinalIgnoreCase));
+        if (item is not null)
+            BeginInlineRename(lv, item);
+    }
+
+    private void BeginInlineRename(ListView lv, FileItemViewModel item)
+    {
+        CancelPendingSlowRename();
+        var tab = GetTabForListView(lv);
+        if (!CanRenameItem(tab, item)) return;
+
+        if (_activeRenameItem is not null && !ReferenceEquals(_activeRenameItem, item))
+            CommitInlineRename();
+
+        if (ReferenceEquals(lv, SecondaryListView)) SetActivePane(true);
+        else SetActivePane(false);
+
+        if (lv.SelectedItems.Count != 1 || !ReferenceEquals(lv.SelectedItem, item))
+        {
+            lv.SelectedItems.Clear();
+            lv.SelectedItem = item;
+        }
+
+        lv.ScrollIntoView(item);
+        lv.UpdateLayout();
+
+        _activeRenameItem = item;
+        _activeRenameListView = lv;
+        item.BeginRename(_vm.Settings.ShowFileExtensions);
+
+        // 가상화/템플릿 로드 직후 TextBox 포커스를 확실히 보장
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            if (!ReferenceEquals(_activeRenameItem, item) || !item.IsRenaming) return;
+            var tb = FindRenameTextBox(lv, item);
+            if (tb is not null)
             {
-                _vm.ActiveTab?.Refresh();
-                _vm.SecondaryTab?.Refresh();
+                FocusAndSelectRenameTextBox(tb, item, selectStemOnly: !item.IsDirectory && _vm.Settings.ShowFileExtensions);
+            }
+            else
+            {
+                // 템플릿을 찾을 수 없는 예외 상황에만 다이얼로그 폴백
+                item.CancelRename();
+                _activeRenameItem = null;
+                _activeRenameListView = null;
+                RenameWithDialogFallback(lv, item);
+            }
+        });
+    }
+
+    private void RenameWithDialogFallback(ListView lv, FileItemViewModel item)
+    {
+        var dlg = new InputDialog("이름 바꾸기", "새 이름을 입력하세요:", item.Name, selectFileNameOnly: !item.IsDirectory) { Owner = this };
+        if (dlg.ShowDialog() == true && !string.IsNullOrWhiteSpace(dlg.Value) && dlg.Value.Trim() != item.Name)
+        {
+            ExecuteRenameOnDisk(lv, item, dlg.Value.Trim());
+        }
+    }
+
+    private void InlineRenameTextBox_IsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is TextBox tb && tb.IsVisible && tb.DataContext is FileItemViewModel item && item.IsRenaming)
+        {
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+            {
+                if (item.IsRenaming && tb.IsVisible)
+                {
+                    FocusAndSelectRenameTextBox(tb, item, selectStemOnly: !item.IsDirectory && _vm.Settings.ShowFileExtensions);
+                }
+            });
+        }
+    }
+
+    private static void FocusAndSelectRenameTextBox(TextBox tb, FileItemViewModel item, bool selectStemOnly)
+    {
+        tb.Focus();
+        Keyboard.Focus(tb);
+        if (selectStemOnly && !item.IsDirectory)
+        {
+            int dotIdx = tb.Text.LastIndexOf('.');
+            if (dotIdx > 0)
+            {
+                tb.Select(0, dotIdx);
+                return;
             }
         }
+        tb.SelectAll();
+    }
+
+    private void InlineRenameTextBox_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (sender is not TextBox tb || tb.DataContext is not FileItemViewModel item) return;
+
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            CommitInlineRename();
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            CancelInlineRename(restoreFocus: true);
+        }
+        else if (e.Key == Key.F2 && !item.IsDirectory)
+        {
+            // Windows 탐색기 표준: 편집 중 F2를 다시 누르면 [확장자 제외 선택] ↔ [전체 선택] 토글
+            e.Handled = true;
+            int dotIdx = tb.Text.LastIndexOf('.');
+            if (dotIdx > 0)
+            {
+                if (tb.SelectionStart == 0 && tb.SelectionLength == dotIdx)
+                    tb.SelectAll();
+                else
+                    tb.Select(0, dotIdx);
+            }
+            else
+            {
+                tb.SelectAll();
+            }
+        }
+    }
+
+    private void InlineRenameTextBox_LostFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        if (_isCommittingRename) return;
+        if (sender is TextBox tb && tb.DataContext is FileItemViewModel item && ReferenceEquals(item, _activeRenameItem) && item.IsRenaming)
+        {
+            CommitInlineRename();
+        }
+    }
+
+    private void CommitInlineRename()
+    {
+        if (_isCommittingRename) return;
+        var item = _activeRenameItem;
+        var lv = _activeRenameListView;
+        if (item is null || lv is null) return;
+
+        _isCommittingRename = true;
+        try
+        {
+            string raw = (item.EditName ?? string.Empty).Trim();
+            if (string.IsNullOrEmpty(raw))
+            {
+                FinishRenameState(lv, item, restoreFocus: true);
+                return;
+            }
+
+            string targetName = raw;
+            if (!item.IsDirectory && !_vm.Settings.ShowFileExtensions && !string.IsNullOrEmpty(item.Extension))
+            {
+                if (!targetName.EndsWith(item.Extension, StringComparison.OrdinalIgnoreCase))
+                    targetName += item.Extension;
+            }
+
+            if (string.Equals(targetName, item.Name, StringComparison.Ordinal))
+            {
+                FinishRenameState(lv, item, restoreFocus: true);
+                return;
+            }
+
+            if (!IsValidWindowsFileName(targetName, out string reason))
+            {
+                MessageBox.Show(this, reason, "이름 바꾸기", MessageBoxButton.OK, MessageBoxImage.Warning);
+                // 편집 상태 유지 및 재포커스
+                Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+                {
+                    var tb = FindRenameTextBox(lv, item);
+                    if (tb is not null) FocusAndSelectRenameTextBox(tb, item, selectStemOnly: false);
+                });
+                return;
+            }
+
+            ExecuteRenameOnDisk(lv, item, targetName);
+        }
+        finally
+        {
+            _isCommittingRename = false;
+        }
+    }
+
+    private void ExecuteRenameOnDisk(ListView lv, FileItemViewModel item, string targetName)
+    {
+        string oldPath = item.FullPath;
+        string? parentDir = Path.GetDirectoryName(oldPath);
+        string newPath = string.IsNullOrEmpty(parentDir) ? targetName : Path.Combine(parentDir, targetName);
+
+        bool ok = ShellFileOps.RenameItem(oldPath, targetName, Hwnd);
+        if (ok)
+        {
+            item.ApplyRenamed(targetName, newPath, _vm.Settings.ShowFileExtensions);
+            _activeRenameItem = null;
+            _activeRenameListView = null;
+
+            var activeTab = _vm.ActiveTab;
+            var secTab = _vm.SecondaryTab;
+            var ownerTab = GetTabForListView(lv);
+
+            if (ownerTab is not null && !ownerTab.IsSearchMode)
+            {
+                ownerTab.PendingSelectPath = newPath;
+                ownerTab.Refresh();
+            }
+            else
+            {
+                ownerTab?.FlushDeferredRefresh();
+                RestoreFocusToListViewItem(lv, item);
+            }
+
+            var otherTab = ReferenceEquals(ownerTab, activeTab) ? secTab : activeTab;
+            if (otherTab is not null && !otherTab.IsSearchMode &&
+                string.Equals(otherTab.CurrentPath, parentDir, StringComparison.OrdinalIgnoreCase))
+            {
+                otherTab.Refresh();
+            }
+        }
+        else
+        {
+            FinishRenameState(lv, item, restoreFocus: true);
+        }
+    }
+
+    private void CancelInlineRename(bool restoreFocus)
+    {
+        var item = _activeRenameItem;
+        var lv = _activeRenameListView;
+        if (item is null) return;
+        FinishRenameState(lv, item, restoreFocus);
+    }
+
+    private void FinishRenameState(ListView? lv, FileItemViewModel item, bool restoreFocus)
+    {
+        item.CancelRename();
+        _activeRenameItem = null;
+        _activeRenameListView = null;
+        if (lv is not null)
+        {
+            GetTabForListView(lv)?.FlushDeferredRefresh();
+            if (restoreFocus) RestoreFocusToListViewItem(lv, item);
+        }
+    }
+
+    private static void RestoreFocusToListViewItem(ListView lv, FileItemViewModel item)
+    {
+        if (lv.ItemContainerGenerator.ContainerFromItem(item) is ListViewItem lvi)
+            lvi.Focus();
+        else
+            lv.Focus();
+    }
+
+    private static bool IsValidWindowsFileName(string name, out string errorMessage)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            errorMessage = "파일 또는 폴더 이름을 입력해야 합니다.";
+            return false;
+        }
+        if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            errorMessage = "파일 이름에는 다음 문자를 사용할 수 없습니다:\n\\ / : * ? \" < > |";
+            return false;
+        }
+        if (name.EndsWith('.') || name.EndsWith(' '))
+        {
+            errorMessage = "파일 또는 폴더 이름은 마침표(.)나 공백으로 끝날 수 없습니다.";
+            return false;
+        }
+        string stem = Path.GetFileNameWithoutExtension(name);
+        if (ReservedDeviceNames.Contains(stem))
+        {
+            errorMessage = $"'{name}'은(는) Windows 예약 장치 이름이므로 사용할 수 없습니다.";
+            return false;
+        }
+        errorMessage = string.Empty;
+        return true;
+    }
+
+    private static bool IsInsideRenameTextBox(DependencyObject? source)
+    {
+        var tb = FindAncestor<TextBox>(source);
+        return tb is not null && tb.DataContext is FileItemViewModel;
+    }
+
+    private static TextBox? FindRenameTextBox(ListView lv, FileItemViewModel item)
+    {
+        if (lv.ItemContainerGenerator.ContainerFromItem(item) is not DependencyObject container)
+            return null;
+        return FindVisualDescendant<TextBox>(container, tb => tb.DataContext is FileItemViewModel);
+    }
+
+    private static T? FindVisualDescendant<T>(DependencyObject root, Func<T, bool>? predicate = null) where T : DependencyObject
+    {
+        int count = VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match && (predicate is null || predicate(match)))
+                return match;
+            var found = FindVisualDescendant(child, predicate);
+            if (found is not null)
+                return found;
+        }
+        return null;
+    }
+
+    private void Window_Deactivated(object? sender, EventArgs e)
+    {
+        CancelPendingSlowRename();
     }
 
     private void Delete_Click(object sender, RoutedEventArgs e)
@@ -639,16 +1208,30 @@ public partial class MainWindow : Window
         }
     }
 
-    // ==================== 리스트 상호작용 (선택, 더블클릭, 진짜 Windows 셸 우클릭 메뉴) ====================
+    // ==================== 리스트 상호작용 (선택, 더블클릭, 느린 2번 클릭, 진짜 Windows 셸 우클릭 메뉴) ====================
     private void PrimaryListView_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        CancelPendingSlowRename();
         UpdateSelectionStatus();
         var item = PrimaryListView.SelectedItem as FileItemViewModel;
         _vm.UpdatePreviewFor(item);
     }
 
+    private static bool IsNonItemInteractionElement(DependencyObject? source)
+    {
+        return FindAncestor<Thumb>(source) is not null
+            || FindAncestor<GridViewColumnHeader>(source) is not null
+            || FindAncestor<ScrollBar>(source) is not null;
+    }
+
     private void PrimaryListView_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
+        var source = e.OriginalSource as DependencyObject;
+        if (_activeRenameItem is not null || IsInsideRenameTextBox(source))
+            return;
+        if (IsNonItemInteractionElement(source) || FindAncestor<ListViewItem>(source) is null)
+            return;
+        CancelPendingSlowRename();
         OpenSelectedItem(openContainingFolder: Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
     }
 
@@ -675,6 +1258,11 @@ public partial class MainWindow : Window
 
     private void PrimaryListView_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
     {
+        if (IsInsideRenameTextBox(e.OriginalSource as DependencyObject))
+            return;
+        CancelPendingSlowRename();
+        if (_activeRenameItem is not null) CommitInlineRename();
+
         var dep = e.OriginalSource as DependencyObject;
         var lvi = FindAncestor<ListViewItem>(dep);
 
@@ -687,13 +1275,18 @@ public partial class MainWindow : Window
             }
             var paths = GetSelectedPaths();
             bool shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+            bool canRename = paths.Count == 1 && CanRenameItem(_vm.ActiveTab, clickedItem);
             var hooks = new ShellContextMenu.ContextMenuHooks(
                 IsAnyPinned: ps => _vm.IsAnyPinned(ps),
                 OnPin: ps => _vm.PinItems(ps),
                 OnUnpin: ps => _vm.UnpinItems(ps),
-                OnOpenInNewTab: dir => _vm.CreateTab(dir)
+                OnOpenInNewTab: dir => _vm.CreateTab(dir),
+                OnRename: canRename
+                    ? targetPath => Dispatcher.BeginInvoke(DispatcherPriority.Input, () => BeginInlineRenameByPath(PrimaryListView, targetPath))
+                    : null,
+                RenameMenuText: "✏ 이름 바꾸기 (F2)"
             );
-            // 진짜 Windows 셸 컨텍스트 메뉴 표시 + 빠른 액세스 고정/제거 상단 주입 + Windows 셸 즐겨찾기 고정 자동 동기화
+            // 진짜 Windows 셸 컨텍스트 메뉴 표시 + 이름 바꾸기/빠른 액세스 고정 상단 주입 + Windows 셸 즐겨찾기 고정 자동 동기화
             if (ShellContextMenu.ShowForPaths(this, paths, shift, hooks))
             {
                 _vm.SyncWindowsQuickAccess(paths);
@@ -757,34 +1350,162 @@ public partial class MainWindow : Window
         cm.IsOpen = true;
     }
 
-    // ==================== 양방향 드래그 앤 드롭 (외부 탐색기 ↔ Oexplorer) ====================
-    private void PrimaryListView_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    // ==================== 양방향 드래그 앤 드롭 & 느린 2번 클릭 감지 ====================
+    private void HandleListViewPreviewMouseLeftButtonDown(ListView lv, MouseButtonEventArgs e)
     {
+        var source = e.OriginalSource as DependencyObject;
+        if (IsInsideRenameTextBox(source))
+        {
+            _isDragging = false;
+            _canStartItemDrag = false;
+            _dragStartListView = null;
+            return;
+        }
+
+        // 컬럼 헤더·리사이즈 그립(Thumb)·스크롤바 드래그 시 파일 DragDrop이 가로채지 않도록 즉시 제외
+        if (IsNonItemInteractionElement(source))
+        {
+            CancelPendingSlowRename();
+            _isDragging = false;
+            _canStartItemDrag = false;
+            _dragStartListView = null;
+            return;
+        }
+
+        var lvi = FindAncestor<ListViewItem>(source);
+        var clickedItem = lvi?.DataContext as FileItemViewModel;
+
+        if (_activeRenameItem is not null && !ReferenceEquals(_activeRenameItem, clickedItem))
+        {
+            CommitInlineRename();
+        }
+
         _dragStartPoint = e.GetPosition(null);
         _isDragging = false;
+        _canStartItemDrag = lvi is not null && clickedItem is not null;
+        _dragStartListView = _canStartItemDrag ? lv : null;
+
+        if (e.ClickCount >= 2)
+        {
+            CancelPendingSlowRename();
+            return;
+        }
+
+        var tab = GetTabForListView(lv);
+        if (IsActive &&
+            lv.IsKeyboardFocusWithin &&
+            Keyboard.Modifiers == ModifierKeys.None &&
+            lvi is not null &&
+            clickedItem is not null &&
+            lvi.IsSelected &&
+            lv.SelectedItems.Count == 1 &&
+            CanRenameItem(tab, clickedItem))
+        {
+            _slowRenameTimer.Stop();
+            _slowRenameArmedOnMouseDown = true;
+            _slowRenameCandidate = clickedItem;
+            _slowRenameListView = lv;
+            _slowRenameMouseDownPos = e.GetPosition(lv);
+        }
+        else
+        {
+            CancelPendingSlowRename();
+        }
     }
 
-    private void PrimaryListView_PreviewMouseMove(object sender, MouseEventArgs e)
+    private void HandleListViewPreviewMouseLeftButtonUp(ListView lv, MouseButtonEventArgs e)
     {
-        if (e.LeftButton != MouseButtonState.Pressed || _isDragging) return;
+        _canStartItemDrag = false;
+        _dragStartListView = null;
+
+        if (IsInsideRenameTextBox(e.OriginalSource as DependencyObject))
+            return;
+
+        if (!_slowRenameArmedOnMouseDown) return;
+        _slowRenameArmedOnMouseDown = false;
+
+        var candidate = _slowRenameCandidate;
+        var targetLv = _slowRenameListView;
+        if (_isDragging || candidate is null || !ReferenceEquals(targetLv, lv))
+        {
+            CancelPendingSlowRename();
+            return;
+        }
+
+        var upPos = e.GetPosition(lv);
+        if (Math.Abs(upPos.X - _slowRenameMouseDownPos.X) >= SystemParameters.MinimumHorizontalDragDistance ||
+            Math.Abs(upPos.Y - _slowRenameMouseDownPos.Y) >= SystemParameters.MinimumVerticalDragDistance)
+        {
+            CancelPendingSlowRename();
+            return;
+        }
+
+        if (lv.SelectedItems.Count == 1 && ReferenceEquals(lv.SelectedItem, candidate) && CanRenameItem(GetTabForListView(lv), candidate))
+        {
+            int delayMs = Math.Clamp((int)GetDoubleClickTime(), 280, 500);
+            _slowRenameTimer.Interval = TimeSpan.FromMilliseconds(delayMs);
+            _slowRenameTimer.Start();
+        }
+        else
+        {
+            CancelPendingSlowRename();
+        }
+    }
+
+    private void HandleListViewPreviewMouseMove(ListView lv, MouseEventArgs e)
+    {
+        var source = e.OriginalSource as DependencyObject;
+        if (_activeRenameItem is not null || IsInsideRenameTextBox(source)) return;
+        if (e.LeftButton != MouseButtonState.Pressed)
+        {
+            _canStartItemDrag = false;
+            _dragStartListView = null;
+            return;
+        }
+        if (!_canStartItemDrag || !ReferenceEquals(_dragStartListView, lv) || _isDragging) return;
+        if (IsNonItemInteractionElement(source))
+        {
+            _canStartItemDrag = false;
+            _dragStartListView = null;
+            return;
+        }
+
         var pos = e.GetPosition(null);
         if (Math.Abs(pos.X - _dragStartPoint.X) < SystemParameters.MinimumHorizontalDragDistance &&
             Math.Abs(pos.Y - _dragStartPoint.Y) < SystemParameters.MinimumVerticalDragDistance)
             return;
 
-        var paths = GetSelectedPaths();
+        CancelPendingSlowRename();
+        var paths = lv.SelectedItems.OfType<FileItemViewModel>().Select(i => i.FullPath).ToList();
         if (paths.Count == 0) return;
 
+        _canStartItemDrag = false;
+        _dragStartListView = null;
         _isDragging = true;
         try
         {
             var data = new DataObject(DataFormats.FileDrop, paths.ToArray());
-            DragDrop.DoDragDrop(PrimaryListView, data, DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link);
+            DragDrop.DoDragDrop(lv, data, DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link);
         }
         finally
         {
             _isDragging = false;
         }
+    }
+
+    private void PrimaryListView_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        HandleListViewPreviewMouseLeftButtonDown(PrimaryListView, e);
+    }
+
+    private void PrimaryListView_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        HandleListViewPreviewMouseLeftButtonUp(PrimaryListView, e);
+    }
+
+    private void PrimaryListView_PreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        HandleListViewPreviewMouseMove(PrimaryListView, e);
     }
 
     private void FileList_DragOver(object sender, DragEventArgs e)
@@ -933,6 +1654,7 @@ public partial class MainWindow : Window
 
     private void SecondaryListView_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
+        CancelPendingSlowRename();
         if (_isSecondaryFocused)
         {
             UpdateSelectionStatus();
@@ -942,6 +1664,12 @@ public partial class MainWindow : Window
 
     private void SecondaryListView_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
+        var source = e.OriginalSource as DependencyObject;
+        if (_activeRenameItem is not null || IsInsideRenameTextBox(source))
+            return;
+        if (IsNonItemInteractionElement(source) || FindAncestor<ListViewItem>(source) is null)
+            return;
+        CancelPendingSlowRename();
         SetActivePane(true);
         if (SecondaryListView.SelectedItem is FileItemViewModel item)
         {
@@ -953,38 +1681,29 @@ public partial class MainWindow : Window
     private void SecondaryListView_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         SetActivePane(true);
-        _dragStartPoint = e.GetPosition(null);
-        _isDragging = false;
+        HandleListViewPreviewMouseLeftButtonDown(SecondaryListView, e);
+    }
+
+    private void SecondaryListView_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        HandleListViewPreviewMouseLeftButtonUp(SecondaryListView, e);
     }
 
     private void SecondaryListView_PreviewMouseMove(object sender, MouseEventArgs e)
     {
-        if (e.LeftButton != MouseButtonState.Pressed || _isDragging) return;
-        var pos = e.GetPosition(null);
-        if (Math.Abs(pos.X - _dragStartPoint.X) < SystemParameters.MinimumHorizontalDragDistance &&
-            Math.Abs(pos.Y - _dragStartPoint.Y) < SystemParameters.MinimumVerticalDragDistance)
-            return;
-
-        var paths = SecondaryListView.SelectedItems.OfType<FileItemViewModel>().Select(i => i.FullPath).ToList();
-        if (paths.Count == 0) return;
-
-        _isDragging = true;
-        try
-        {
-            var data = new DataObject(DataFormats.FileDrop, paths.ToArray());
-            DragDrop.DoDragDrop(SecondaryListView, data, DragDropEffects.Copy | DragDropEffects.Move | DragDropEffects.Link);
-        }
-        finally
-        {
-            _isDragging = false;
-        }
+        HandleListViewPreviewMouseMove(SecondaryListView, e);
     }
 
     private void SecondaryListView_MouseRightButtonUp(object sender, MouseButtonEventArgs e)
     {
+        if (IsInsideRenameTextBox(e.OriginalSource as DependencyObject))
+            return;
+        CancelPendingSlowRename();
+        if (_activeRenameItem is not null) CommitInlineRename();
+
         SetActivePane(true);
         var lvi = FindAncestor<ListViewItem>(e.OriginalSource as DependencyObject);
-        if (lvi is not null && lvi.DataContext is FileItemViewModel)
+        if (lvi is not null && lvi.DataContext is FileItemViewModel clickedItem)
         {
             if (!lvi.IsSelected)
             {
@@ -993,11 +1712,16 @@ public partial class MainWindow : Window
             }
             var paths = SecondaryListView.SelectedItems.OfType<FileItemViewModel>().Select(i => i.FullPath).ToList();
             bool shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+            bool canRename = paths.Count == 1 && CanRenameItem(_vm.SecondaryTab, clickedItem);
             var hooks = new ShellContextMenu.ContextMenuHooks(
                 IsAnyPinned: ps => _vm.IsAnyPinned(ps),
                 OnPin: ps => _vm.PinItems(ps),
                 OnUnpin: ps => _vm.UnpinItems(ps),
-                OnOpenInNewTab: dir => _vm.CreateTab(dir)
+                OnOpenInNewTab: dir => _vm.CreateTab(dir),
+                OnRename: canRename
+                    ? targetPath => Dispatcher.BeginInvoke(DispatcherPriority.Input, () => BeginInlineRenameByPath(SecondaryListView, targetPath))
+                    : null,
+                RenameMenuText: "✏ 이름 바꾸기 (F2)"
             );
             if (ShellContextMenu.ShowForPaths(this, paths, shift, hooks))
             {
@@ -1013,6 +1737,9 @@ public partial class MainWindow : Window
     // ==================== 단축키 (Windows 11 탐색기 100% 호환) ====================
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (_activeRenameItem is not null) return;
+        CancelPendingSlowRename();
+
         bool typingInBox = Keyboard.FocusedElement is TextBox;
         var mod = Keyboard.Modifiers;
 
@@ -1071,13 +1798,14 @@ public partial class MainWindow : Window
 
     private void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        _slowRenameTimer.Stop();
         _vm.Settings.WindowMaximized = WindowState == WindowState.Maximized;
         if (WindowState == WindowState.Normal)
         {
             _vm.Settings.WindowWidth = Width;
             _vm.Settings.WindowHeight = Height;
         }
-        if (SidebarCol.ActualWidth >= 150)
+        if (SidebarCol.ActualWidth >= 140)
             _vm.Settings.SidebarWidth = SidebarCol.ActualWidth;
         if (_vm.IsPreviewVisible && PreviewPaneCol.ActualWidth >= 180)
             _vm.Settings.PreviewWidth = PreviewPaneCol.ActualWidth;

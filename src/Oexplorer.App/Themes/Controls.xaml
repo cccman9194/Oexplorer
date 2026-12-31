@@ -96,6 +96,31 @@
         </Setter>
     </Style>
 
+    <Style x:Key="InlineRenameTextBox" TargetType="TextBox">
+        <Setter Property="Background" Value="{DynamicResource SurfaceBrush}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+        <Setter Property="CaretBrush" Value="{DynamicResource TextPrimaryBrush}"/>
+        <Setter Property="SelectionBrush" Value="{DynamicResource AccentBrush}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+        <Setter Property="BorderThickness" Value="1.5"/>
+        <Setter Property="Padding" Value="4,1"/>
+        <Setter Property="Margin" Value="0"/>
+        <Setter Property="VerticalContentAlignment" Value="Center"/>
+        <Setter Property="SnapsToDevicePixels" Value="True"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="TextBox">
+                    <Border x:Name="bd" Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="4" Padding="{TemplateBinding Padding}">
+                        <ScrollViewer x:Name="PART_ContentHost" Margin="0" VerticalAlignment="Center"/>
+                    </Border>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
     <Style x:Key="BreadcrumbButton" TargetType="Button">
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
@@ -193,13 +218,13 @@
     </Style>
 
     <Style x:Key="GridViewHeaderGripperStyle" TargetType="Thumb">
-        <Setter Property="Width" Value="8"/>
+        <Setter Property="Width" Value="10"/>
         <Setter Property="Background" Value="Transparent"/>
         <Setter Property="Cursor" Value="SizeWE"/>
         <Setter Property="Template">
             <Setter.Value>
                 <ControlTemplate TargetType="Thumb">
-                    <Border Background="{TemplateBinding Background}" Padding="3,0">
+                    <Border Background="{TemplateBinding Background}" Padding="4,2">
                         <Rectangle x:Name="GripLine" Width="2" Fill="Transparent" RadiusX="1" RadiusY="1"/>
                     </Border>
                     <ControlTemplate.Triggers>
@@ -234,12 +259,96 @@
                                 Padding="{TemplateBinding Padding}">
                             <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
                         </Border>
-                        <Thumb x:Name="PART_HeaderGripper" HorizontalAlignment="Right" Margin="0,0,-4,0"
+                        <Thumb x:Name="PART_HeaderGripper" HorizontalAlignment="Right" Margin="0,0,-5,0"
+                               Panel.ZIndex="10"
                                Style="{StaticResource GridViewHeaderGripperStyle}"/>
                     </Grid>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="bd" Property="Background" Value="{DynamicResource ItemHoverBrush}"/>
+                        </Trigger>
+                        <Trigger Property="Role" Value="Padding">
+                            <Setter TargetName="PART_HeaderGripper" Property="Visibility" Value="Collapsed"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="PaneGridSplitterStyle" TargetType="GridSplitter">
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        <Setter Property="VerticalAlignment" Value="Stretch"/>
+        <Setter Property="ResizeDirection" Value="Columns"/>
+        <Setter Property="ResizeBehavior" Value="PreviousAndNext"/>
+        <Setter Property="ShowsPreview" Value="False"/>
+        <Setter Property="Cursor" Value="SizeWE"/>
+        <Setter Property="Panel.ZIndex" Value="10"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="GridSplitter">
+                    <Grid Background="Transparent" SnapsToDevicePixels="True">
+                        <Border x:Name="TrackLine" Width="1" HorizontalAlignment="Center"
+                                Background="{DynamicResource BorderSubtleBrush}"/>
+                        <Border x:Name="GripPill" Width="3" Height="36" CornerRadius="1.5"
+                                HorizontalAlignment="Center" VerticalAlignment="Center"
+                                Background="{DynamicResource BorderSubtleBrush}" Opacity="0.75"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="TrackLine" Property="Width" Value="2"/>
+                            <Setter TargetName="TrackLine" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                            <Setter TargetName="GripPill" Property="Width" Value="4"/>
+                            <Setter TargetName="GripPill" Property="Height" Value="48"/>
+                            <Setter TargetName="GripPill" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                            <Setter TargetName="GripPill" Property="Opacity" Value="1"/>
+                        </Trigger>
+                        <Trigger Property="IsDragging" Value="True">
+                            <Setter TargetName="TrackLine" Property="Width" Value="3"/>
+                            <Setter TargetName="TrackLine" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                            <Setter TargetName="GripPill" Property="Width" Value="4"/>
+                            <Setter TargetName="GripPill" Property="Height" Value="56"/>
+                            <Setter TargetName="GripPill" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                            <Setter TargetName="GripPill" Property="Opacity" Value="1"/>
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <Style x:Key="LeftEdgePaneSplitterThumbStyle" TargetType="Thumb">
+        <Setter Property="Width" Value="8"/>
+        <Setter Property="Background" Value="Transparent"/>
+        <Setter Property="Cursor" Value="SizeWE"/>
+        <Setter Property="Panel.ZIndex" Value="20"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="Thumb">
+                    <Grid Background="Transparent" SnapsToDevicePixels="True">
+                        <Border x:Name="TrackLine" Width="1" HorizontalAlignment="Center"
+                                Background="{DynamicResource BorderSubtleBrush}"/>
+                        <Border x:Name="GripPill" Width="3" Height="36" CornerRadius="1.5"
+                                HorizontalAlignment="Center" VerticalAlignment="Center"
+                                Background="{DynamicResource BorderSubtleBrush}" Opacity="0.8"/>
+                    </Grid>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="TrackLine" Property="Width" Value="2"/>
+                            <Setter TargetName="TrackLine" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                            <Setter TargetName="GripPill" Property="Width" Value="4"/>
+                            <Setter TargetName="GripPill" Property="Height" Value="48"/>
+                            <Setter TargetName="GripPill" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                            <Setter TargetName="GripPill" Property="Opacity" Value="1"/>
+                        </Trigger>
+                        <Trigger Property="IsDragging" Value="True">
+                            <Setter TargetName="TrackLine" Property="Width" Value="3"/>
+                            <Setter TargetName="TrackLine" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                            <Setter TargetName="GripPill" Property="Width" Value="4"/>
+                            <Setter TargetName="GripPill" Property="Height" Value="56"/>
+                            <Setter TargetName="GripPill" Property="Background" Value="{DynamicResource AccentBrush}"/>
+                            <Setter TargetName="GripPill" Property="Opacity" Value="1"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

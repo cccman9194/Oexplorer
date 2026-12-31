@@ -8,6 +8,7 @@
         Foreground="{DynamicResource TextPrimaryBrush}"
         FontFamily="Segoe UI Variable, Malgun Gothic, Segoe UI"
         PreviewKeyDown="Window_PreviewKeyDown"
+        Deactivated="Window_Deactivated"
         Closing="Window_Closing">
 
     <Window.Resources>
@@ -26,18 +27,39 @@
                            RenderOptions.BitmapScalingMode="HighQuality"/>
                     <TextBlock Grid.Row="1" Text="{Binding DisplayName}" TextAlignment="Center"
                                TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="36"
-                               FontSize="11.5" Margin="0,4,0,0" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                               FontSize="11.5" Margin="0,4,0,0" Foreground="{DynamicResource TextPrimaryBrush}"
+                               Visibility="{Binding IsNotRenaming, Converter={StaticResource BoolToVis}}"/>
+                    <TextBox Grid.Row="1" Style="{StaticResource InlineRenameTextBox}"
+                             Text="{Binding EditName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             TextAlignment="Center" TextWrapping="Wrap" AcceptsReturn="False"
+                             FontSize="11.5" Margin="0,2,0,0" MinHeight="24"
+                             Visibility="{Binding IsRenaming, Converter={StaticResource BoolToVis}}"
+                             IsVisibleChanged="InlineRenameTextBox_IsVisibleChanged"
+                             PreviewKeyDown="InlineRenameTextBox_PreviewKeyDown"
+                             LostKeyboardFocus="InlineRenameTextBox_LostFocus"/>
                 </Grid>
             </Border>
         </DataTemplate>
 
         <!-- 목록 뷰용 아이템 템플릿 -->
         <DataTemplate x:Key="CompactListItemTemplate">
-            <StackPanel Orientation="Horizontal" Width="230" Margin="2,2" Opacity="{Binding ItemOpacity}">
-                <Image Source="{Binding Icon}" Width="16" Height="16" Margin="0,0,6,0"/>
-                <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" FontSize="12.5"
-                           VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"/>
-            </StackPanel>
+            <Grid Width="230" Margin="2,2" Opacity="{Binding ItemOpacity}">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Image Grid.Column="0" Source="{Binding Icon}" Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                <TextBlock Grid.Column="1" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" FontSize="12.5"
+                           VerticalAlignment="Center" Foreground="{DynamicResource TextPrimaryBrush}"
+                           Visibility="{Binding IsNotRenaming, Converter={StaticResource BoolToVis}}"/>
+                <TextBox Grid.Column="1" Style="{StaticResource InlineRenameTextBox}"
+                         Text="{Binding EditName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         FontSize="12.5" VerticalAlignment="Center"
+                         Visibility="{Binding IsRenaming, Converter={StaticResource BoolToVis}}"
+                         IsVisibleChanged="InlineRenameTextBox_IsVisibleChanged"
+                         PreviewKeyDown="InlineRenameTextBox_PreviewKeyDown"
+                         LostKeyboardFocus="InlineRenameTextBox_LostFocus"/>
+            </Grid>
         </DataTemplate>
     </Window.Resources>
 
@@ -268,11 +290,11 @@
         <!-- ==================== 3. 메인 작업 영역 (좌측 트리 + 중앙 뷰 + 듀얼 + 우측 프리뷰) ==================== -->
         <Grid Grid.Row="3">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="SidebarCol" Width="220" MinWidth="150" MaxWidth="420"/>
-                <ColumnDefinition Width="5"/>
-                <ColumnDefinition Width="*" MinWidth="360"/>
-                <ColumnDefinition x:Name="PreviewSplitterCol" Width="5"/>
-                <ColumnDefinition x:Name="PreviewPaneCol" Width="280" MinWidth="180" MaxWidth="520"/>
+                <ColumnDefinition x:Name="SidebarCol" Width="220" MinWidth="140" MaxWidth="460"/>
+                <ColumnDefinition x:Name="SidebarSplitterCol" Width="6"/>
+                <ColumnDefinition x:Name="MainContentCol" Width="*" MinWidth="320"/>
+                <ColumnDefinition x:Name="PreviewSplitterCol" Width="6"/>
+                <ColumnDefinition x:Name="PreviewPaneCol" Width="280" MinWidth="180" MaxWidth="540"/>
             </Grid.ColumnDefinitions>
 
             <!-- 3-1. 좌측 탐색 창 -->
@@ -317,7 +339,7 @@
                         <ItemsControl ItemsSource="{Binding Drives}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate>
-                                    <Button Style="{StaticResource SidebarItemButton}" Tag="{Binding RootPath}" Click="SidebarNavigate_Click"
+                                    <Button Style="{StaticResource SidebarItemButton}" HorizontalContentAlignment="Stretch" Tag="{Binding RootPath}" Click="SidebarNavigate_Click"
                                             AllowDrop="True" Drop="SidebarItem_Drop" DragOver="SidebarItem_DragOver">
                                         <Button.ContextMenu>
                                             <ContextMenu>
@@ -325,7 +347,7 @@
                                                 <MenuItem Header="오른쪽 패널에서 열기" Click="SidebarOpenInSecondary_Click" Tag="{Binding RootPath}"/>
                                             </ContextMenu>
                                         </Button.ContextMenu>
-                                        <StackPanel Width="185">
+                                        <StackPanel HorizontalAlignment="Stretch">
                                             <StackPanel Orientation="Horizontal">
                                                 <TextBlock Text="💾" Width="20" FontSize="12.5"/>
                                                 <TextBlock Text="{Binding DisplayName}" FontSize="12" TextTrimming="CharacterEllipsis"/>
@@ -365,14 +387,15 @@
                 </ScrollViewer>
             </Border>
 
-            <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                          ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
-                          Background="Transparent" Cursor="SizeWE"/>
+            <GridSplitter x:Name="SidebarSplitter" Grid.Column="1" Width="6"
+                          Style="{StaticResource PaneGridSplitterStyle}"
+                          DragCompleted="SidebarSplitter_DragCompleted"
+                          ToolTip="드래그하여 탐색 창 넓이 조정"/>
 
             <!-- 3-2. 중앙 주 파일 뷰 (+ 듀얼 패널, 비율 리사이징 & GridSplitter) -->
             <Grid x:Name="DualPaneHostGrid" Grid.Column="2" Background="{DynamicResource SurfaceBrush}">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition x:Name="PrimaryPaneCol" Width="*" MinWidth="180"/>
+                    <ColumnDefinition x:Name="PrimaryPaneCol" Width="*" MinWidth="150"/>
                     <ColumnDefinition x:Name="DualSplitterCol" Width="0"/>
                     <ColumnDefinition x:Name="SecondaryPaneCol" Width="0" MinWidth="0"/>
                 </Grid.ColumnDefinitions>
@@ -472,6 +495,7 @@
                               SelectionChanged="PrimaryListView_SelectionChanged"
                               MouseDoubleClick="PrimaryListView_MouseDoubleClick"
                               PreviewMouseLeftButtonDown="PrimaryListView_PreviewMouseLeftButtonDown"
+                              PreviewMouseLeftButtonUp="PrimaryListView_PreviewMouseLeftButtonUp"
                               PreviewMouseMove="PrimaryListView_PreviewMouseMove"
                               MouseRightButtonUp="PrimaryListView_MouseRightButtonUp"
                               DragOver="FileList_DragOver"
@@ -488,14 +512,26 @@
                         </ListView.Style>
                         <ListView.View>
                             <GridView ColumnHeaderContainerStyle="{StaticResource GridViewHeaderStyle}">
-                                <GridViewColumn Header="이름" Width="340">
+                                <GridViewColumn x:Name="PrimaryNameColumn" Header="이름" Width="340">
                                     <GridViewColumn.CellTemplate>
                                         <DataTemplate>
                                             <StackPanel Opacity="{Binding ItemOpacity}">
-                                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                                    <Image Source="{Binding Icon}" Width="18" Height="18" Margin="0,0,8,0"/>
-                                                    <TextBlock Text="{Binding DisplayName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                                </StackPanel>
+                                                <Grid VerticalAlignment="Center">
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="*"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <Image Grid.Column="0" Source="{Binding Icon}" Width="18" Height="18" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                                    <TextBlock Grid.Column="1" Text="{Binding DisplayName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                               Visibility="{Binding IsNotRenaming, Converter={StaticResource BoolToVis}}"/>
+                                                    <TextBox Grid.Column="1" Style="{StaticResource InlineRenameTextBox}"
+                                                             Text="{Binding EditName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                             MinWidth="140" VerticalAlignment="Center"
+                                                             Visibility="{Binding IsRenaming, Converter={StaticResource BoolToVis}}"
+                                                             IsVisibleChanged="InlineRenameTextBox_IsVisibleChanged"
+                                                             PreviewKeyDown="InlineRenameTextBox_PreviewKeyDown"
+                                                             LostKeyboardFocus="InlineRenameTextBox_LostFocus"/>
+                                                </Grid>
                                                 <TextBlock Text="{Binding ContentSnippet}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"
                                                            Margin="26,2,0,0" TextTrimming="CharacterEllipsis">
                                                     <TextBlock.Style>
@@ -516,7 +552,6 @@
                                     </GridViewColumn.CellTemplate>
                                 </GridViewColumn>
                                 <GridViewColumn Header="수정한 날짜" Width="140" DisplayMemberBinding="{Binding DateModifiedDisplay}"/>
-                                <GridViewColumn Header="유형" Width="135" DisplayMemberBinding="{Binding TypeName}"/>
                                 <GridViewColumn Header="크기" Width="95">
                                     <GridViewColumn.CellTemplate>
                                         <DataTemplate>
@@ -524,17 +559,30 @@
                                         </DataTemplate>
                                     </GridViewColumn.CellTemplate>
                                 </GridViewColumn>
+                                <GridViewColumn Header="유형" Width="135" DisplayMemberBinding="{Binding TypeName}"/>
                                 <GridViewColumn Header="위치" Width="260" DisplayMemberBinding="{Binding DirectoryPath}"/>
                             </GridView>
                         </ListView.View>
                     </ListView>
+
+                    <!-- 듀얼패널 중앙 스크롤바 좌측 경계선 리사이즈 핸들 -->
+                    <Thumb x:Name="PrimaryLeftEdgeSplitterThumb" Grid.Row="3"
+                           HorizontalAlignment="Right" VerticalAlignment="Stretch"
+                           Style="{StaticResource LeftEdgePaneSplitterThumbStyle}"
+                           Visibility="Collapsed"
+                           DragStarted="PrimaryLeftEdgeSplitter_DragStarted"
+                           DragDelta="PrimaryLeftEdgeSplitter_DragDelta"
+                           DragCompleted="PrimaryLeftEdgeSplitter_DragCompleted"
+                           MouseDoubleClick="DualPaneSplitter_MouseDoubleClick"
+                           ToolTip="드래그하여 좌/우 패널 넓이 조정 (더블클릭: 50:50 초기화)"/>
                 </Grid>
 
                 <!-- 듀얼 패널 가운데 스플리터 (마우스 드래그로 좌/우 비율 자유 조정) -->
-                <GridSplitter x:Name="DualPaneSplitter" Grid.Column="1" Width="6"
-                              HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                              ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
-                              Background="{DynamicResource BorderSubtleBrush}" Cursor="SizeWE"
+                <GridSplitter x:Name="DualPaneSplitter" Grid.Column="1" Width="8"
+                              Style="{StaticResource PaneGridSplitterStyle}"
+                              DragCompleted="DualPaneSplitter_DragCompleted"
+                              MouseDoubleClick="DualPaneSplitter_MouseDoubleClick"
+                              ToolTip="드래그하여 좌/우 패널 넓이 조정 (더블클릭: 50:50 초기화)"
                               Visibility="{Binding IsDualPane, Converter={StaticResource BoolToVis}}"/>
 
                 <!-- 듀얼 패널 보조 창 (우측, F3 토글) -->
@@ -632,6 +680,7 @@
                                   SelectionChanged="SecondaryListView_SelectionChanged"
                                   MouseDoubleClick="SecondaryListView_MouseDoubleClick"
                                   PreviewMouseLeftButtonDown="SecondaryListView_PreviewMouseLeftButtonDown"
+                                  PreviewMouseLeftButtonUp="SecondaryListView_PreviewMouseLeftButtonUp"
                                   PreviewMouseMove="SecondaryListView_PreviewMouseMove"
                                   MouseRightButtonUp="SecondaryListView_MouseRightButtonUp"
                                   DragOver="FileList_DragOver"
@@ -648,14 +697,26 @@
                             </ListView.Style>
                             <ListView.View>
                                 <GridView ColumnHeaderContainerStyle="{StaticResource GridViewHeaderStyle}">
-                                    <GridViewColumn Header="이름" Width="240">
+                                    <GridViewColumn x:Name="SecondaryNameColumn" Header="이름" Width="240">
                                         <GridViewColumn.CellTemplate>
                                             <DataTemplate>
                                                 <StackPanel Opacity="{Binding ItemOpacity}">
-                                                    <StackPanel Orientation="Horizontal">
-                                                        <Image Source="{Binding Icon}" Width="16" Height="16" Margin="0,0,6,0"/>
-                                                        <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis"/>
-                                                    </StackPanel>
+                                                    <Grid VerticalAlignment="Center">
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition Width="*"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <Image Grid.Column="0" Source="{Binding Icon}" Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                                        <TextBlock Grid.Column="1" Text="{Binding DisplayName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                                   Visibility="{Binding IsNotRenaming, Converter={StaticResource BoolToVis}}"/>
+                                                        <TextBox Grid.Column="1" Style="{StaticResource InlineRenameTextBox}"
+                                                                 Text="{Binding EditName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                                 MinWidth="110" VerticalAlignment="Center"
+                                                                 Visibility="{Binding IsRenaming, Converter={StaticResource BoolToVis}}"
+                                                                 IsVisibleChanged="InlineRenameTextBox_IsVisibleChanged"
+                                                                 PreviewKeyDown="InlineRenameTextBox_PreviewKeyDown"
+                                                                 LostKeyboardFocus="InlineRenameTextBox_LostFocus"/>
+                                                    </Grid>
                                                     <TextBlock Text="{Binding ContentSnippet}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"
                                                                Margin="22,2,0,0" TextTrimming="CharacterEllipsis">
                                                         <TextBlock.Style>
@@ -676,7 +737,6 @@
                                         </GridViewColumn.CellTemplate>
                                     </GridViewColumn>
                                     <GridViewColumn Header="수정한 날짜" Width="125" DisplayMemberBinding="{Binding DateModifiedDisplay}"/>
-                                    <GridViewColumn Header="유형" Width="110" DisplayMemberBinding="{Binding TypeName}"/>
                                     <GridViewColumn Header="크기" Width="85">
                                         <GridViewColumn.CellTemplate>
                                             <DataTemplate>
@@ -684,6 +744,7 @@
                                             </DataTemplate>
                                         </GridViewColumn.CellTemplate>
                                     </GridViewColumn>
+                                    <GridViewColumn Header="유형" Width="110" DisplayMemberBinding="{Binding TypeName}"/>
                                     <GridViewColumn Header="위치" Width="220" DisplayMemberBinding="{Binding DirectoryPath}"/>
                                 </GridView>
                             </ListView.View>
@@ -693,10 +754,10 @@
             </Grid>
 
             <!-- 미리보기 스플리터 -->
-            <GridSplitter x:Name="PreviewSplitter" Grid.Column="3" Width="5"
-                          HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                          ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
-                          Background="Transparent" Cursor="SizeWE"
+            <GridSplitter x:Name="PreviewSplitter" Grid.Column="3" Width="6"
+                          Style="{StaticResource PaneGridSplitterStyle}"
+                          DragCompleted="PreviewSplitter_DragCompleted"
+                          ToolTip="드래그하여 미리보기 창 넓이 조정"
                           Visibility="{Binding IsPreviewVisible, Converter={StaticResource BoolToVis}}"/>
 
             <!-- 3-3. 우측 미리보기 패널 -->

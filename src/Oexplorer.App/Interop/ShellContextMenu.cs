@@ -15,6 +15,7 @@ public static class ShellContextMenu
 {
     private const uint CMF_NORMAL = 0x00000000;
     private const uint CMF_EXPLORE = 0x00000004;
+    private const uint CMF_CANRENAME = 0x00000010;
     private const uint CMF_EXTENDEDVERBS = 0x00000100;
     private const uint TPM_RETURNCMD = 0x0100;
     private const uint TPM_RIGHTBUTTON = 0x0002;
@@ -23,6 +24,7 @@ public static class ShellContextMenu
     private const uint CMD_OEXP_PIN = 29501;
     private const uint CMD_OEXP_UNPIN = 29502;
     private const uint CMD_OEXP_NEWTAB = 29503;
+    private const uint CMD_OEXP_RENAME = 29504;
     private const uint GCS_VERBA = 0x00000000;
     private const uint GCS_VERBW = 0x00000004;
     private const uint MF_BYPOSITION = 0x00000400;
@@ -83,7 +85,7 @@ public static class ShellContextMenu
     {
         [PreserveSig] int QueryContextMenu(IntPtr hMenu, uint indexMenu, uint idCmdFirst, uint idCmdLast, uint uFlags);
         [PreserveSig] int InvokeCommand(ref CMINVOKECOMMANDINFOEX pici);
-        [PreserveSig] int GetCommandString(UIntPtr idCmd, uint uFlags, IntPtr pwReserved, [MarshalAs(UnmanagedType.LPStr)] StringBuilder pszName, uint cchMax);
+        [PreserveSig] int GetCommandString(UIntPtr idCmd, uint uFlags, IntPtr pwReserved, IntPtr pszName, uint cchMax);
     }
 
     [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214f4-0000-0000-c000-000000000046")]
@@ -91,7 +93,7 @@ public static class ShellContextMenu
     {
         [PreserveSig] int QueryContextMenu(IntPtr hMenu, uint indexMenu, uint idCmdFirst, uint idCmdLast, uint uFlags);
         [PreserveSig] int InvokeCommand(ref CMINVOKECOMMANDINFOEX pici);
-        [PreserveSig] int GetCommandString(UIntPtr idCmd, uint uFlags, IntPtr pwReserved, [MarshalAs(UnmanagedType.LPStr)] StringBuilder pszName, uint cchMax);
+        [PreserveSig] int GetCommandString(UIntPtr idCmd, uint uFlags, IntPtr pwReserved, IntPtr pszName, uint cchMax);
         [PreserveSig] int HandleMenuMsg(uint uMsg, IntPtr wParam, IntPtr lParam);
     }
 
@@ -100,7 +102,7 @@ public static class ShellContextMenu
     {
         [PreserveSig] int QueryContextMenu(IntPtr hMenu, uint indexMenu, uint idCmdFirst, uint idCmdLast, uint uFlags);
         [PreserveSig] int InvokeCommand(ref CMINVOKECOMMANDINFOEX pici);
-        [PreserveSig] int GetCommandString(UIntPtr idCmd, uint uFlags, IntPtr pwReserved, [MarshalAs(UnmanagedType.LPStr)] StringBuilder pszName, uint cchMax);
+        [PreserveSig] int GetCommandString(UIntPtr idCmd, uint uFlags, IntPtr pwReserved, IntPtr pszName, uint cchMax);
         [PreserveSig] int HandleMenuMsg(uint uMsg, IntPtr wParam, IntPtr lParam);
         [PreserveSig] int HandleMenuMsg2(uint uMsg, IntPtr wParam, IntPtr lParam, out IntPtr plResult);
     }
@@ -133,7 +135,9 @@ public static class ShellContextMenu
         Func<IReadOnlyList<string>, bool> IsAnyPinned,
         Action<IReadOnlyList<string>> OnPin,
         Action<IReadOnlyList<string>> OnUnpin,
-        Action<string>? OnOpenInNewTab
+        Action<string>? OnOpenInNewTab,
+        Action<string>? OnRename = null,
+        string? RenameMenuText = null
     );
 
     /// <summary>
@@ -210,14 +214,21 @@ public static class ShellContextMenu
             hMenu = CreatePopupMenu();
             if (hMenu == IntPtr.Zero) return false;
 
-            uint flags = CMF_NORMAL | CMF_EXPLORE | (shiftExtended ? CMF_EXTENDEDVERBS : 0);
+            uint flags = CMF_NORMAL | CMF_EXPLORE
+                | (sameParent.Count == 1 && hooks?.OnRename is not null ? CMF_CANRENAME : 0)
+                | (shiftExtended ? CMF_EXTENDEDVERBS : 0);
             if (cm.QueryContextMenu(hMenu, 0, CMD_FIRST, CMD_LAST, flags) < 0)
                 return false;
 
-            // Oexplorer 전용 메뉴 항목 상단 주입 (빠른 액세스 고정/제거 + 새 탭에서 열기)
+            // Oexplorer 전용 메뉴 항목 상단 주입 (이름 바꾸기 + 새 탭에서 열기 + 빠른 액세스 고정/제거)
             if (hooks is not null)
             {
                 uint insertPos = 0;
+                if (sameParent.Count == 1 && hooks.OnRename is not null)
+                {
+                    InsertMenu(hMenu, insertPos++, MF_BYPOSITION | MF_STRING, (UIntPtr)CMD_OEXP_RENAME,
+                        string.IsNullOrWhiteSpace(hooks.RenameMenuText) ? "✏ 이름 바꾸기 (F2)" : hooks.RenameMenuText);
+                }
                 if (sameParent.Count == 1 && Directory.Exists(sameParent[0]) && hooks.OnOpenInNewTab is not null)
                 {
                     InsertMenu(hMenu, insertPos++, MF_BYPOSITION | MF_STRING, (UIntPtr)CMD_OEXP_NEWTAB, "🗗 새 탭에서 열기 (Oexplorer)");
@@ -259,6 +270,11 @@ public static class ShellContextMenu
 
             GetCursorPos(out POINT pt);
             uint selected = TrackPopupMenuEx(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.X, pt.Y, hwnd, IntPtr.Zero);
+            if (selected == CMD_OEXP_RENAME)
+            {
+                hooks?.OnRename?.Invoke(sameParent[0]);
+                return true;
+            }
             if (selected == CMD_OEXP_PIN)
             {
                 hooks?.OnPin(sameParent);
@@ -276,8 +292,16 @@ public static class ShellContextMenu
             }
             if (selected >= CMD_FIRST && selected <= CMD_LAST)
             {
-                // 사용자가 Windows 셸의 "빠른 액세스에 고정 / 즐겨찾기에 추가" 등을 선택했는지 verb 확인
+                // 사용자가 Windows 셸의 "이름 바꾸기" 또는 "빠른 액세스에 고정" 등을 선택했는지 verb 확인
                 string verb = TryGetCommandVerb(cm, selected - CMD_FIRST);
+
+                if (hooks?.OnRename is not null &&
+                    sameParent.Count == 1 &&
+                    verb.Equals("rename", StringComparison.OrdinalIgnoreCase))
+                {
+                    hooks.OnRename(sameParent[0]);
+                    return true;
+                }
 
                 var invoke = new CMINVOKECOMMANDINFOEX
                 {
@@ -322,13 +346,28 @@ public static class ShellContextMenu
 
     private static string TryGetCommandVerb(IContextMenu cm, uint idOffset)
     {
+        const int maxChars = 256;
+        IntPtr buffer = Marshal.AllocCoTaskMem(maxChars * 2);
         try
         {
-            var sb = new StringBuilder(128);
-            if (cm.GetCommandString((UIntPtr)idOffset, GCS_VERBA, IntPtr.Zero, sb, (uint)sb.Capacity) == 0)
-                return sb.ToString();
+            if (cm.GetCommandString((UIntPtr)idOffset, GCS_VERBW, IntPtr.Zero, buffer, maxChars) == 0)
+            {
+                string? verbW = Marshal.PtrToStringUni(buffer);
+                if (!string.IsNullOrWhiteSpace(verbW))
+                    return verbW;
+            }
+            if (cm.GetCommandString((UIntPtr)idOffset, GCS_VERBA, IntPtr.Zero, buffer, maxChars) == 0)
+            {
+                string? verbA = Marshal.PtrToStringAnsi(buffer);
+                if (!string.IsNullOrWhiteSpace(verbA))
+                    return verbA;
+            }
         }
         catch { }
+        finally
+        {
+            Marshal.FreeCoTaskMem(buffer);
+        }
         return string.Empty;
     }
 

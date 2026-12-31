@@ -28,10 +28,27 @@ public partial class App : Application
         var settings = AppSettings.Load();
         ApplyTheme(settings.Theme.Equals("Dark", StringComparison.OrdinalIgnoreCase));
 
-        string? startupPath = e.Args.Length > 0 ? e.Args[0] : null;
+        string? startupPath = ParseStartupPath(e.Args);
         var win = new MainWindow(startupPath);
         MainWindow = win;
         win.Show();
+    }
+
+    private static string? ParseStartupPath(string[] args)
+    {
+        if (args.Length == 0) return null;
+        string raw = string.Join(" ", args).Trim();
+        if (raw.StartsWith("/select,", StringComparison.OrdinalIgnoreCase))
+        {
+            raw = raw["/select,".Length..].Trim().Trim('"');
+            if (File.Exists(raw)) return Path.GetDirectoryName(raw);
+            if (Directory.Exists(raw)) return raw;
+            return null;
+        }
+        string first = args[0].Trim().Trim('"');
+        if (first.Length == 2 && first[1] == ':') first += "\\";
+        if (File.Exists(first)) return Path.GetDirectoryName(first);
+        return string.IsNullOrWhiteSpace(first) ? null : first;
     }
 
     public static void ApplyTheme(bool dark)
